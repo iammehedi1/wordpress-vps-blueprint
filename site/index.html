@@ -78,32 +78,51 @@
     <div class="state">
       <h3><span class="yes">200</span> Healthy, after restore</h3>
 <pre tabindex="0" aria-label="Health response after restore"><code>{
-  "site": "blogrestore",
-  "db": { "status": "ok", "name": "blogrestore",
-          "record": { "id": 1, "label": "seed-record",
-                      "value": "synthetic-seed-record-v1" } },
-  "fixture": { "status": "ok", "sha256": "0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18" },
-  "permissions": { "code_writable": false,
-                   "uploads_writable": true,
-                   "cache_writable": true },
-  "status": "ok"
+    &quot;site&quot;: &quot;blogrestore&quot;,
+    &quot;db&quot;: {
+        &quot;status&quot;: &quot;ok&quot;,
+        &quot;name&quot;: &quot;blogrestore&quot;,
+        &quot;record&quot;: {
+            &quot;id&quot;: 1,
+            &quot;label&quot;: &quot;seed-record&quot;,
+            &quot;value&quot;: &quot;synthetic-seed-record-v1&quot;
+        }
+    },
+    &quot;fixture&quot;: {
+        &quot;status&quot;: &quot;ok&quot;,
+        &quot;path&quot;: &quot;wp-content/uploads/fixture/seed.txt&quot;,
+        &quot;sha256&quot;: &quot;0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18&quot;
+    },
+    &quot;permissions&quot;: {
+        &quot;code_writable&quot;: false,
+        &quot;uploads_writable&quot;: true,
+        &quot;cache_writable&quot;: true
+    },
+    &quot;status&quot;: &quot;ok&quot;
 }</code></pre>
     </div>
     <div class="state">
       <h3><span class="no">503</span> Empty target, before restore</h3>
 <pre tabindex="0" aria-label="Health response before restore"><code>{
-  "site": "blogrestore",
-  "db": { "status": "error", "code": 1146 },
-  "fixture": { "status": "missing",
-               "path": "wp-content/uploads/fixture/seed.txt" },
-  "permissions": { "code_writable": false,
-                   "uploads_writable": true,
-                   "cache_writable": true },
-  "status": "degraded"
+    &quot;site&quot;: &quot;blogrestore&quot;,
+    &quot;db&quot;: {
+        &quot;status&quot;: &quot;error&quot;,
+        &quot;code&quot;: 1146
+    },
+    &quot;fixture&quot;: {
+        &quot;status&quot;: &quot;missing&quot;,
+        &quot;path&quot;: &quot;wp-content/uploads/fixture/seed.txt&quot;
+    },
+    &quot;permissions&quot;: {
+        &quot;code_writable&quot;: false,
+        &quot;uploads_writable&quot;: true,
+        &quot;cache_writable&quot;: true
+    },
+    &quot;status&quot;: &quot;degraded&quot;
 }</code></pre>
     </div>
   </div>
-  <p>Error 1146 means the table does not exist yet. The page reports error codes only, never messages, so it cannot leak credentials or paths.</p>
+  <p>Both responses are the real bodies from the CI run below, unedited. Error 1146 means the table does not exist yet. The page reports error codes only, never messages, so it cannot leak credentials or paths.</p>
 </section>
 
 <section id="permissions" aria-labelledby="h-permissions">
@@ -198,7 +217,66 @@ ansible-vault encrypt inventory/example/group_vars/wordpress/vault.yml</code></p
 <section id="evidence" aria-labelledby="h-evidence">
   <h2 id="h-evidence">Evidence from CI</h2>
   <p class="note">This ran on a <strong>GitHub-hosted runner VM</strong> (the <code>ubuntu-24.04</code> image), with Ansible using <code>connection: local</code> against the same machine. It did not run on a VPS. Both sites, both databases and both pools lived on that one runner, on loopback ports 10601 and 10602. The excerpt below is unedited except that blank lines were removed. Passwords were generated per run and never printed.</p>
-  <!--EVIDENCE-->
+  <!--EV-START-->
+<dl class="evidence-meta">
+  <dt>CI run</dt><dd><a href="https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/48337048130">runs/48337048130</a></dd>
+  <dt>Commit</dt><dd><code>0d5f24da50e5</code></dd>
+  <dt>Machine</dt><dd>GitHub-hosted runner VM, ubuntu-24.04 image</dd>
+  <dt>Full text</dt><dd><a href="evidence/ci-evidence.txt">ci-evidence.txt</a></dd>
+</dl>
+<p class="label">Highlighted: second-run recaps with <code>changed=0</code> and the restore check. Green: passed checks.</p>
+<pre class="log" tabindex="0" aria-label="CI evidence excerpt"><code>wordpress-vps-blueprint VM test
+where: GitHub-hosted runner VM (ubuntu-24.04), Ansible connection: local
+os: Ubuntu 24.04.5 LTS / kernel 7.0.0-1018-aws
+runner image: ubuntu24 20261129.29.1
+fixture sha256 (from repo): 0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18
+seed value (from inventory): synthetic-seed-record-v1
+== 1. Provision primary site (run 1)
+      recap: primary : ok=42 changed=29 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
+      versions: nginx 1.24.0 (Ubuntu) | PHP 8.3.6 | MariaDB 10.11.14-MariaDB
+<span class="pass">PASS  primary provisioned</span>
+== 2. Provision primary site (run 2, idempotence)
+<span class="hl">      recap: primary : ok=36 changed=0 unreachable=0 failed=0 skipped=1 rescued=0 ignored=0</span>
+<span class="pass">PASS  second run changed=0</span>
+== 3. Primary health over HTTP
+{&quot;status&quot;:&quot;ok&quot;,&quot;site&quot;:&quot;blog&quot;,&quot;db&quot;:&quot;blog&quot;,&quot;record&quot;:&quot;synthetic-seed-record-v1&quot;,&quot;sha256&quot;:&quot;0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18&quot;,&quot;permissions&quot;:{&quot;code_writable&quot;:false,&quot;uploads_writable&quot;:true,&quot;cache_writable&quot;:true}}
+<span class="pass">PASS  HTTP 200, seeded record and fixture checksum match</span>
+== 4. Permission model (primary)
+<span class="pass">PASS  site user cannot write code (public/, health.php)</span>
+<span class="pass">PASS  site user can write uploads/ and cache/</span>
+<span class="pass">PASS  no path under /srv/www is owned by www-data</span>
+      non-root-owned paths: public/wp-content/cache public/wp-content/uploads public/wp-content/uploads/fixture public/wp-content/uploads/fixture/seed.txt tmp
+      pool user: blog root
+<span class="pass">PASS  PHP file dropped in uploads is refused (HTTP 403)</span>
+== 5. Back up primary (DB dump + uploads tarball + SHA256SUMS)
+      fetched set: backups/primary/20261209T153236Z
+      b24d97e05422a6a1c548ce574a4d6d307eaf62da822f91092e40214b5edc7da4  db.sql.gz
+      7998d396dc5e63a270777a12bab0243e9264283c905efa23b98d44d8bee66715  uploads.tar.gz
+      a95359585b9b8ed101c057eff2ba8316ab39e1bfe3d4b801b4d9211978d2e0a2  manifest.txt
+      uploads.tar.gz members: uploads/ uploads/fixture/ uploads/fixture/seed.txt
+<span class="pass">PASS  backup fetched to controller and checksums verify</span>
+== 6. Provision isolated restore target (second user, pool, DB, port 10602)
+      recap: restore_target : ok=37 changed=15 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0
+<span class="hl">      recap: restore_target : ok=33 changed=0 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0</span>
+<span class="pass">PASS  restore target provisioned, second run changed=0</span>
+      before restore: HTTP 503 {&quot;status&quot;:&quot;degraded&quot;,&quot;db&quot;:{&quot;status&quot;:&quot;error&quot;,&quot;code&quot;:1146},&quot;fixture&quot;:&quot;missing&quot;}
+<span class="pass">PASS  empty target reports degraded (HTTP 503) before restore</span>
+== 7. Isolation between the two sites
+<span class="pass">PASS  site users cannot read each other&#x27;s trees</span>
+<span class="pass">PASS  restore DB user is denied on the primary database</span>
+== 8. Tampered backup is refused
+      wpb-restore: checksum verification failed; nothing restored
+<span class="pass">PASS  tampered set rejected, target unchanged</span>
+== 9. Restore the fixture into the isolated target
+<span class="hl">      restored blog backup created 20261209T153236Z into blogrestore</span>
+<span class="hl">{&quot;status&quot;:&quot;ok&quot;,&quot;site&quot;:&quot;blogrestore&quot;,&quot;db&quot;:&quot;blogrestore&quot;,&quot;record&quot;:&quot;synthetic-seed-record-v1&quot;,&quot;sha256&quot;:&quot;0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18&quot;,&quot;permissions&quot;:{&quot;code_writable&quot;:false,&quot;uploads_writable&quot;:true,&quot;cache_writable&quot;:true}}</span>
+<span class="pass">PASS  seeded record and fixture checksum survived, served from its own DB (blogrestore)</span>
+== 10. After restore
+<span class="pass">PASS  primary still healthy (HTTP 200)</span>
+<span class="hl">      recap: restore_target : ok=33 changed=0 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0</span>
+<span class="pass">PASS  re-provisioning the restored target reports changed=0 (restore left no config drift)</span>
+RESULT: 16 checks passed</code></pre>
+<!--EV-END-->
 </section>
 
 <section id="limits" aria-labelledby="h-limits">

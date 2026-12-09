@@ -1,0 +1,55 @@
+# wordpress-vps-blueprint VM test evidence
+# CI run: https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/48337048130
+# commit: 0d5f24da50e5f9b45374dfdc2fe93ea758d4f31d
+# Ran on a GitHub-hosted runner VM, not a VPS. Blank lines removed; otherwise unedited.
+wordpress-vps-blueprint VM test
+where: GitHub-hosted runner VM (ubuntu-24.04), Ansible connection: local
+os: Ubuntu 24.04.5 LTS / kernel 7.0.0-1018-aws
+runner image: ubuntu24 20261129.29.1
+fixture sha256 (from repo): 0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18
+seed value (from inventory): synthetic-seed-record-v1
+== 1. Provision primary site (run 1)
+      recap: primary : ok=42 changed=29 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
+      versions: nginx 1.24.0 (Ubuntu) | PHP 8.3.6 | MariaDB 10.11.14-MariaDB
+PASS  primary provisioned
+== 2. Provision primary site (run 2, idempotence)
+      recap: primary : ok=36 changed=0 unreachable=0 failed=0 skipped=1 rescued=0 ignored=0
+PASS  second run changed=0
+== 3. Primary health over HTTP
+{"status":"ok","site":"blog","db":"blog","record":"synthetic-seed-record-v1","sha256":"0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18","permissions":{"code_writable":false,"uploads_writable":true,"cache_writable":true}}
+PASS  HTTP 200, seeded record and fixture checksum match
+== 4. Permission model (primary)
+PASS  site user cannot write code (public/, health.php)
+PASS  site user can write uploads/ and cache/
+PASS  no path under /srv/www is owned by www-data
+      non-root-owned paths: public/wp-content/cache public/wp-content/uploads public/wp-content/uploads/fixture public/wp-content/uploads/fixture/seed.txt tmp
+      pool user: blog root
+PASS  PHP file dropped in uploads is refused (HTTP 403)
+== 5. Back up primary (DB dump + uploads tarball + SHA256SUMS)
+      fetched set: backups/primary/20261209T153236Z
+      b24d97e05422a6a1c548ce574a4d6d307eaf62da822f91092e40214b5edc7da4  db.sql.gz
+      7998d396dc5e63a270777a12bab0243e9264283c905efa23b98d44d8bee66715  uploads.tar.gz
+      a95359585b9b8ed101c057eff2ba8316ab39e1bfe3d4b801b4d9211978d2e0a2  manifest.txt
+      uploads.tar.gz members: uploads/ uploads/fixture/ uploads/fixture/seed.txt
+PASS  backup fetched to controller and checksums verify
+== 6. Provision isolated restore target (second user, pool, DB, port 10602)
+      recap: restore_target : ok=37 changed=15 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0
+      recap: restore_target : ok=33 changed=0 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0
+PASS  restore target provisioned, second run changed=0
+      before restore: HTTP 503 {"status":"degraded","db":{"status":"error","code":1146},"fixture":"missing"}
+PASS  empty target reports degraded (HTTP 503) before restore
+== 7. Isolation between the two sites
+PASS  site users cannot read each other's trees
+PASS  restore DB user is denied on the primary database
+== 8. Tampered backup is refused
+      wpb-restore: checksum verification failed; nothing restored
+PASS  tampered set rejected, target unchanged
+== 9. Restore the fixture into the isolated target
+      restored blog backup created 20261209T153236Z into blogrestore
+{"status":"ok","site":"blogrestore","db":"blogrestore","record":"synthetic-seed-record-v1","sha256":"0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18","permissions":{"code_writable":false,"uploads_writable":true,"cache_writable":true}}
+PASS  seeded record and fixture checksum survived, served from its own DB (blogrestore)
+== 10. After restore
+PASS  primary still healthy (HTTP 200)
+      recap: restore_target : ok=33 changed=0 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0
+PASS  re-provisioning the restored target reports changed=0 (restore left no config drift)
+RESULT: 16 checks passed
