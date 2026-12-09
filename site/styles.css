@@ -82,7 +82,9 @@ a:hover { color: var(--accent); }
   color: var(--paper);
   z-index: 10;
 }
-.skip:focus { top: 1rem; color: var(--paper); }
+.skip:focus { top: 1rem; }
+/* .skip:hover outranks a:hover, which would put accent text on the ink background */
+.skip:focus, .skip:hover { color: var(--paper); }
 
 .wrap {
   max-width: var(--wide);
