@@ -1,0 +1,9 @@
+---
+profile: production
+exclude_paths:
+  - .venv/
+  - .ansible/
+  - collections/ansible_collections/
+  - .github/
+  - site/
+  - node_modules/

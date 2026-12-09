@@ -1,0 +1,10 @@
+---
+wp_site_name: blog
+wp_site_server_name: blog.example.test
+wp_site_listen: 127.0.0.1:10601
+wp_site_db_name: blog
+wp_site_db_user: blog
+# Generated per CI run by the workflow; never stored in the repo.
+wp_site_db_password: "{{ lookup('ansible.builtin.env', 'WPB_PRIMARY_DB_PASSWORD') }}"
+wp_site_seed: true
+wp_site_seed_value: synthetic-seed-record-v1

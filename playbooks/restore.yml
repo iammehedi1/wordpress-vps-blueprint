@@ -1,0 +1,52 @@
+---
+# Usage:
+#   ansible-playbook playbooks/restore.yml --limit <host> \
+#     -e restore_from_local=backups/<host>/<stamp> -e restore_confirm=<target wp_site_name>
+- name: Restore a fetched backup set into a blueprint site
+  hosts: wordpress
+  become: true
+  vars:
+    restore_from_local: ""
+    restore_confirm: ""
+    restore_src: "{{ restore_from_local | regex_replace('/+$', '') }}"
+    restore_stage: "{{ wp_backup_root }}/{{ wp_site_name }}/incoming-{{ restore_src | basename }}"
+  tasks:
+    - name: Require an explicit source and confirmation of the target site
+      ansible.builtin.assert:
+        that:
+          - restore_from_local | length > 0
+          - restore_confirm == wp_site_name
+        fail_msg: "Pass -e restore_from_local=<fetched backup dir> -e restore_confirm={{ wp_site_name }}"
+        quiet: true
+
+    - name: Check the backup set exists on the controller
+      ansible.builtin.stat:
+        path: "{{ restore_src }}/SHA256SUMS"
+      delegate_to: localhost
+      become: false
+      register: restore_sums
+
+    - name: Fail if the set has no checksum file
+      ansible.builtin.assert:
+        that: restore_sums.stat.exists
+        fail_msg: "{{ restore_from_local }}/SHA256SUMS not found"
+        quiet: true
+
+    - name: Upload the set to a root-only staging dir on the host
+      ansible.builtin.copy:
+        src: "{{ restore_src }}/"
+        dest: "{{ restore_stage }}/"
+        owner: root
+        group: root
+        mode: "0600"
+        directory_mode: "0700"
+
+    - name: Verify checksums and restore into the target site
+      ansible.builtin.command: >-
+        /usr/local/sbin/wpb-restore {{ restore_stage }} {{ wp_site_name }}
+      register: restore_run
+      changed_when: true
+
+    - name: Show the restore result
+      ansible.builtin.debug:
+        msg: "{{ restore_run.stdout }}"

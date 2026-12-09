@@ -1,0 +1,16 @@
+---
+wp_site_name: blog
+wp_site_user: "{{ wp_site_name }}"
+wp_site_group: "{{ wp_site_user }}"
+wp_site_root: "/srv/www/{{ wp_site_name }}"
+wp_site_server_name: blog.example.test
+wp_site_listen: "80"
+wp_site_db_name: "{{ wp_site_name }}"
+wp_site_db_user: "{{ wp_site_name }}"
+# No default on purpose: supply it from ansible-vault or an environment lookup.
+wp_site_db_password: ""
+wp_site_seed: false
+wp_site_seed_value: synthetic-seed-record-v1
+wp_site_health_allow:
+  - 127.0.0.1
+wp_site_fpm_socket: "/run/php/php{{ php_version }}-fpm-{{ wp_site_name }}.sock"

@@ -1,0 +1,31 @@
+---
+- name: Back up one blueprint site and fetch the set to the controller
+  hosts: wordpress
+  become: true
+  vars:
+    backup_fetch_dir: "{{ playbook_dir }}/../backups"
+    backup_files:
+      - db.sql.gz
+      - uploads.tar.gz
+      - manifest.txt
+      - SHA256SUMS
+  tasks:
+    - name: Run the scoped backup (DB dump + uploads tarball + checksums)
+      ansible.builtin.command: "/usr/local/sbin/wpb-backup {{ wp_site_name }}"
+      register: backup_run
+      changed_when: true
+
+    - name: Record the backup directory
+      ansible.builtin.set_fact:
+        backup_dir: "{{ backup_run.stdout_lines | last }}"
+
+    - name: Fetch the backup set to the controller
+      ansible.builtin.fetch:
+        src: "{{ backup_dir }}/{{ item }}"
+        dest: "{{ backup_fetch_dir }}/{{ inventory_hostname }}/{{ backup_dir | basename }}/"
+        flat: true
+      loop: "{{ backup_files }}"
+
+    - name: Show where the set landed
+      ansible.builtin.debug:
+        msg: "host: {{ backup_dir }} controller: {{ backup_fetch_dir }}/{{ inventory_hostname }}/{{ backup_dir | basename }}"

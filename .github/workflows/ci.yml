@@ -1,0 +1,86 @@
+---
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Syntax and config checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tooling
+        run: |
+          pip install -r requirements-dev.txt
+          ansible-galaxy collection install -r collections/requirements.yml
+      - name: yamllint
+        run: yamllint .
+      - name: ansible-lint (production profile)
+        run: ansible-lint
+      - name: Playbook syntax check (example and CI inventories)
+        run: |
+          for inv in inventory/example inventory/ci; do
+            for pb in playbooks/site.yml playbooks/backup.yml playbooks/restore.yml; do
+              ansible-playbook -i "$inv" "$pb" --syntax-check
+            done
+          done
+      - name: shellcheck
+        run: shellcheck roles/backup/files/wpb-backup roles/backup/files/wpb-restore tests/vm-test.sh
+      - name: PHP lint
+        run: for f in roles/site/files/*.php; do php -l "$f"; done
+
+  vm-test:
+    name: Provision, idempotence, backup and restore on the runner VM
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ansible on the controller (same VM)
+        run: |
+          pip install "ansible-core>=2.18,<2.23"
+          ansible-galaxy collection install -r collections/requirements.yml
+      - name: Runner prep (not part of the blueprint)
+        # The hosted image ships MySQL 8, which conflicts with MariaDB. A real Ubuntu 24.04 VPS does not need this.
+        run: |
+          sudo systemctl stop mysql || true
+          sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y -q 'mysql-server*' 'mysql-client*' mysql-common || true
+          sudo rm -rf /etc/mysql /var/lib/mysql
+      - name: Generate throwaway DB passwords for this run
+        run: |
+          for name in WPB_PRIMARY_DB_PASSWORD WPB_RESTORE_DB_PASSWORD; do
+            pw=$(openssl rand -hex 24)
+            echo "::add-mask::$pw"
+            echo "$name=$pw" >> "$GITHUB_ENV"
+          done
+      - name: Run the VM test
+        env:
+          WPB_WHERE: "GitHub-hosted runner VM (ubuntu-24.04), Ansible connection: local"
+        run: tests/vm-test.sh
+      - name: Job summary
+        if: always()
+        run: |
+          if [ -f .tmp/evidence/ci-evidence.txt ]; then
+            { echo '```'; cat .tmp/evidence/ci-evidence.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-test-evidence
+          path: |
+            .tmp/evidence/
+          retention-days: 30

@@ -1,0 +1,39 @@
+# Managed by wordpress-vps-blueprint
+server {
+    listen {{ wp_site_listen }};
+    server_name {{ wp_site_server_name }};
+    root {{ wp_site_root }}/public;
+    index index.php;
+
+    access_log /var/log/nginx/{{ wp_site_name }}.access.log;
+    error_log /var/log/nginx/{{ wp_site_name }}.error.log;
+    client_max_body_size 16m;
+
+    # Dotfiles (including restore staging dirs) are never served.
+    location ~ /\. {
+        deny all;
+    }
+
+    # Writable directories never execute PHP.
+    location ~* ^/wp-content/(uploads|cache)/.*\.(php|phtml|phar)$ {
+        deny all;
+    }
+
+    location = /health.php {
+{% for addr in wp_site_health_allow %}
+        allow {{ addr }};
+{% endfor %}
+        deny all;
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass unix:{{ wp_site_fpm_socket }};
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$args;
+    }
+
+    location ~ \.php$ {
+        include snippets/fastcgi-php.conf;
+        fastcgi_pass unix:{{ wp_site_fpm_socket }};
+    }
+}

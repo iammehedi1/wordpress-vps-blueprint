@@ -1,0 +1,28 @@
+---
+- name: Check the target is Ubuntu 24.04
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_version'] is version('24.04', '>=')
+    fail_msg: This blueprint targets Ubuntu 24.04 LTS.
+    quiet: true
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - acl
+      - ca-certificates
+      - curl
+      - gzip
+      - tar
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the blueprint config directory
+  ansible.builtin.file:
+    path: /etc/wp-blueprint
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Restore a wpb-backup set into a target blueprint site.
+# Usage: wpb-restore <backup-dir> <target-site>
+# Order: verify checksums and archive -> snapshot the target -> import DB -> swap uploads. Nothing changes if verification fails.
+set -euo pipefail
+umask 077
+
+die() { echo "wpb-restore: $*" >&2; exit 1; }
+
+[[ $# -eq 2 ]] || { echo "usage: wpb-restore <backup-dir> <target-site>" >&2; exit 64; }
+src=$1
+site=$2
+[[ $site =~ ^[a-z][a-z0-9]{2,15}$ ]] || die "invalid site name"
+[[ $EUID -eq 0 ]] || die "run as root"
+[[ -d $src ]] || die "backup dir not found: $src"
+
+conf=/etc/wp-blueprint/$site.env
+[[ -r $conf ]] || die "missing site config $conf"
+# shellcheck source=/dev/null
+. "$conf"
+
+# 1. Verify: every expected file must be listed and match.
+[[ -f $src/SHA256SUMS ]] || die "SHA256SUMS missing"
+for f in db.sql.gz uploads.tar.gz manifest.txt; do
+  grep -Eq "^[0-9a-f]{64}  $f\$" "$src/SHA256SUMS" || die "SHA256SUMS does not cover $f"
+done
+(cd "$src" && sha256sum --strict --quiet -c SHA256SUMS) || die "checksum verification failed; nothing restored"
+gzip -t "$src/db.sql.gz" || die "db.sql.gz is not valid gzip"
+
+# Only regular files and directories under uploads/, no absolute paths, no "..".
+members=$(tar -tzf "$src/uploads.tar.gz") || die "cannot read uploads.tar.gz"
+if grep -Ev '^uploads(/|$)' <<<"$members" | grep -q .; then die "archive has members outside uploads/"; fi
+if grep -Eq '(^|/)\.\.(/|$)' <<<"$members"; then die "archive has .. path components"; fi
+if tar -tvzf "$src/uploads.tar.gz" | cut -c1 | grep -qv '[-d]'; then die "archive has links or special files"; fi
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+safety=$WPB_BACKUP_ROOT/$site/pre-restore-$stamp
+mkdir -p "$safety"
+content=$WPB_SITE_ROOT/public/wp-content
+
+# 2. Snapshot what the target has now, so a wrong restore can be undone.
+mysqldump --single-transaction --quick --routines --triggers "$WPB_DB_NAME" | gzip -n > "$safety/db.sql.gz"
+
+# 3. Import the database into the target's own DB.
+gunzip -c "$src/db.sql.gz" | mysql "$WPB_DB_NAME"
+
+# 4. Extract uploads into a root-owned staging dir, fix ownership on that tree only, then swap.
+stage=$(mktemp -d "$content/.restore.XXXXXX")
+tar -xzf "$src/uploads.tar.gz" -C "$stage" --no-same-owner --no-same-permissions
+chown -R "$WPB_SITE_USER:$WPB_SITE_GROUP" "$stage/uploads"
+find "$stage/uploads" -type d -exec chmod 2750 {} +
+find "$stage/uploads" -type f -exec chmod 0640 {} +
+if [[ -d $content/uploads ]]; then
+  mv "$content/uploads" "$safety/uploads"
+fi
+mv "$stage/uploads" "$content/uploads"
+rmdir "$stage"
+
+echo "restored $(grep '^site=' "$src/manifest.txt" | cut -d= -f2) backup $(basename "$src") into $site; previous state kept in $safety"

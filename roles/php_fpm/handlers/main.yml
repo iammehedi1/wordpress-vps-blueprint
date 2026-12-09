@@ -1,0 +1,9 @@
+---
+- name: Check php-fpm config
+  ansible.builtin.command: "php-fpm{{ php_version }} -t"
+  changed_when: false
+
+- name: Reload php-fpm
+  ansible.builtin.service:
+    name: "php{{ php_version }}-fpm"
+    state: reloaded

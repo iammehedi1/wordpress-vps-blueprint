@@ -1,0 +1,5 @@
+---
+# Values shared by several roles. Override in inventory if needed.
+php_version: "8.3"
+mariadb_socket: /run/mysqld/mysqld.sock
+wp_backup_root: /var/backups/wp-blueprint

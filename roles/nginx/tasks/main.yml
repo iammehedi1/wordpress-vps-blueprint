@@ -1,0 +1,32 @@
+---
+- name: Install nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Disable the default nginx site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify:
+    - Check nginx config
+    - Reload nginx
+
+- name: Install nginx hardening defaults
+  ansible.builtin.copy:
+    dest: /etc/nginx/conf.d/blueprint-hardening.conf
+    content: |
+      # Managed by wordpress-vps-blueprint
+      server_tokens off;
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Check nginx config
+    - Reload nginx
+
+- name: Start and enable nginx
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true

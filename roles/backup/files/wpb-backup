@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Scoped backup of one blueprint site: database dump + wp-content/uploads tarball, with SHA-256 checksums.
+# Usage: wpb-backup <site>    Prints the backup directory on the last line of stdout.
+set -euo pipefail
+umask 077
+
+die() { echo "wpb-backup: $*" >&2; exit 1; }
+
+[[ $# -eq 1 ]] || { echo "usage: wpb-backup <site>" >&2; exit 64; }
+site=$1
+[[ $site =~ ^[a-z][a-z0-9]{2,15}$ ]] || die "invalid site name"
+[[ $EUID -eq 0 ]] || die "run as root"
+
+conf=/etc/wp-blueprint/$site.env
+[[ -r $conf ]] || die "missing site config $conf"
+# shellcheck source=/dev/null
+. "$conf"
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+out=$WPB_BACKUP_ROOT/$site/$stamp
+mkdir -p "$WPB_BACKUP_ROOT/$site"
+mkdir "$out" || die "backup dir already exists: $out"
+
+# No --databases flag: the dump carries no CREATE DATABASE/USE, so it can restore into a differently named DB.
+mysqldump --single-transaction --quick --routines --triggers "$WPB_DB_NAME" | gzip -n > "$out/db.sql.gz"
+tar -C "$WPB_SITE_ROOT/public/wp-content" --numeric-owner -czf "$out/uploads.tar.gz" uploads
+
+cat > "$out/manifest.txt" <<MANIFEST
+site=$site
+database=$WPB_DB_NAME
+created_utc=$stamp
+scope=database,wp-content/uploads
+MANIFEST
+
+(cd "$out" && sha256sum db.sql.gz uploads.tar.gz manifest.txt > SHA256SUMS)
+echo "$out"

@@ -1,0 +1,19 @@
+---
+- name: Create the backup root (root only)
+  ansible.builtin.file:
+    path: "{{ wp_backup_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the scoped backup and restore scripts
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - wpb-backup
+    - wpb-restore

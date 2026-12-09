@@ -1,0 +1,13 @@
+---
+- name: Install PHP-FPM and the extensions WordPress expects
+  ansible.builtin.apt:
+    name: "{{ php_fpm_packages }}"
+    state: present
+
+- name: Remove the default www pool so nothing runs PHP as www-data
+  ansible.builtin.file:
+    path: "/etc/php/{{ php_version }}/fpm/pool.d/www.conf"
+    state: absent
+  notify:
+    - Check php-fpm config
+    - Reload php-fpm

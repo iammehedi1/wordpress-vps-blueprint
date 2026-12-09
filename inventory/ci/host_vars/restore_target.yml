@@ -1,0 +1,9 @@
+---
+wp_site_name: blogrestore
+wp_site_server_name: restore.example.test
+wp_site_listen: 127.0.0.1:10602
+wp_site_db_name: blogrestore
+wp_site_db_user: blogrestore
+wp_site_db_password: "{{ lookup('ansible.builtin.env', 'WPB_RESTORE_DB_PASSWORD') }}"
+# Starts empty: the record and fixture must arrive via restore.
+wp_site_seed: false

@@ -1,0 +1,4 @@
+ansible-core>=2.18,<2.23
+ansible-lint>=25.0
+yamllint>=1.35
+shellcheck-py>=0.10

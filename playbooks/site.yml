@@ -1,0 +1,11 @@
+---
+- name: Provision a WordPress-ready host with one isolated site
+  hosts: wordpress
+  become: true
+  roles:
+    - base
+    - mariadb
+    - php_fpm
+    - nginx
+    - backup
+    - site

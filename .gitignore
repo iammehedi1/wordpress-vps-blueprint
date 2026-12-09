@@ -1,0 +1,10 @@
+.venv/
+.tmp/
+backups/
+dist/
+node_modules/
+*.retry
+# Plaintext vault files are never committed. Encrypt with ansible-vault and keep them out of public repos.
+inventory/*/group_vars/*/vault.yml
+.env
+.ansible/

@@ -1,0 +1,195 @@
+---
+- name: Validate site parameters
+  ansible.builtin.assert:
+    that:
+      - wp_site_name is match('^[a-z][a-z0-9]{2,15}$')
+      - wp_site_user is match('^[a-z][a-z0-9]{2,15}$')
+      - wp_site_db_name is match('^[a-z][a-z0-9_]{2,31}$')
+      - wp_site_db_user is match('^[a-z][a-z0-9_]{2,31}$')
+      - wp_site_db_password is match('^[A-Za-z0-9]{16,}$')
+      - wp_site_db_password != 'CHANGE_ME'
+    fail_msg: >-
+      Site names must be short lowercase identifiers and wp_site_db_password must be
+      16+ letters/digits supplied from ansible-vault or the environment.
+    quiet: true
+
+- name: Create the site group
+  ansible.builtin.group:
+    name: "{{ wp_site_group }}"
+    system: true
+
+- name: Create the dedicated site user (no login shell)
+  ansible.builtin.user:
+    name: "{{ wp_site_user }}"
+    group: "{{ wp_site_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ wp_site_root }}"
+    create_home: false
+
+- name: Let nginx read the site's static files through the site group
+  ansible.builtin.user:
+    name: www-data
+    groups: "{{ wp_site_group }}"
+    append: true
+  notify: Reload nginx
+
+# Code is root-owned and only group-readable: the pool (site user) and nginx can read it, nobody but root can change it.
+- name: Create read-only code directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ wp_site_group }}"
+    mode: "0750"
+  loop:
+    - "{{ wp_site_root }}"
+    - "{{ wp_site_root }}/public"
+    - "{{ wp_site_root }}/public/wp-content"
+
+# Only uploads and cache are writable, and only by the site user (setgid keeps the group for nginx).
+- name: Create writable directories owned by the site user
+  ansible.builtin.file:
+    path: "{{ wp_site_root }}/public/wp-content/{{ item }}"
+    state: directory
+    owner: "{{ wp_site_user }}"
+    group: "{{ wp_site_group }}"
+    mode: "2750"
+  loop:
+    - uploads
+    - cache
+
+- name: Create the private PHP temp directory
+  ansible.builtin.file:
+    path: "{{ wp_site_root }}/tmp"
+    state: directory
+    owner: "{{ wp_site_user }}"
+    group: "{{ wp_site_group }}"
+    mode: "0700"
+
+- name: Install the health-check site code (read-only to the pool)
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ wp_site_root }}/public/{{ item }}"
+    owner: root
+    group: "{{ wp_site_group }}"
+    mode: "0640"
+  loop:
+    - index.php
+    - health.php
+
+- name: Seed the upload fixture
+  when: wp_site_seed | bool
+  block:
+    - name: Create the fixture directory in uploads
+      ansible.builtin.file:
+        path: "{{ wp_site_root }}/public/wp-content/uploads/fixture"
+        state: directory
+        owner: "{{ wp_site_user }}"
+        group: "{{ wp_site_group }}"
+        mode: "2750"
+
+    - name: Copy the known fixture file
+      ansible.builtin.copy:
+        src: fixture/seed.txt
+        dest: "{{ wp_site_root }}/public/wp-content/uploads/fixture/seed.txt"
+        owner: "{{ wp_site_user }}"
+        group: "{{ wp_site_group }}"
+        mode: "0640"
+
+- name: Create the site database
+  ansible.mysql.mysql_db:
+    name: "{{ wp_site_db_name }}"
+    encoding: utf8mb4
+    collation: utf8mb4_unicode_ci
+    state: present
+    login_unix_socket: "{{ mariadb_socket }}"
+
+- name: Create the site database user, limited to its own database
+  ansible.mysql.mysql_user:
+    name: "{{ wp_site_db_user }}"
+    host: localhost
+    password: "{{ wp_site_db_password }}"
+    priv: "{{ wp_site_db_name }}.*:SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP"
+    state: present
+    login_unix_socket: "{{ mariadb_socket }}"
+  no_log: true
+
+- name: Seed the health-check record
+  when: wp_site_seed | bool
+  block:
+    - name: Check whether the health_fixture table exists
+      ansible.mysql.mysql_query:
+        login_db: "{{ wp_site_db_name }}"
+        login_unix_socket: "{{ mariadb_socket }}"
+        query: >-
+          SELECT COUNT(*) AS n FROM information_schema.tables
+          WHERE table_schema = %(db)s AND table_name = 'health_fixture'
+        named_args:
+          db: "{{ wp_site_db_name }}"
+      register: wp_site_fixture_table
+
+    - name: Create and seed the health_fixture table
+      ansible.mysql.mysql_query:
+        login_db: "{{ wp_site_db_name }}"
+        login_unix_socket: "{{ mariadb_socket }}"
+        query:
+          - >-
+            CREATE TABLE health_fixture (
+              id INT PRIMARY KEY,
+              label VARCHAR(64) NOT NULL,
+              value VARCHAR(255) NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+          - INSERT INTO health_fixture (id, label, value) VALUES (1, 'seed-record', %(value)s)
+        named_args:
+          value: "{{ wp_site_seed_value }}"
+      when: wp_site_fixture_table.query_result[0][0]['n'] | int == 0
+
+- name: Write the root-only site config used by wpb-backup and wpb-restore
+  ansible.builtin.template:
+    src: site.env.j2
+    dest: "/etc/wp-blueprint/{{ wp_site_name }}.env"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Install the dedicated PHP-FPM pool
+  ansible.builtin.template:
+    src: pool.conf.j2
+    dest: "/etc/php/{{ php_version }}/fpm/pool.d/{{ wp_site_name }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  notify:
+    - Check php-fpm config
+    - Reload php-fpm
+
+- name: Install the nginx server block
+  ansible.builtin.template:
+    src: nginx-site.conf.j2
+    dest: "/etc/nginx/sites-available/{{ wp_site_name }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Check nginx config
+    - Reload nginx
+
+- name: Enable the nginx server block
+  ansible.builtin.file:
+    src: "/etc/nginx/sites-available/{{ wp_site_name }}.conf"
+    dest: "/etc/nginx/sites-enabled/{{ wp_site_name }}.conf"
+    state: link
+  notify:
+    - Check nginx config
+    - Reload nginx
+
+- name: Apply pending service reloads
+  ansible.builtin.meta: flush_handlers
+
+- name: Make sure PHP-FPM is running
+  ansible.builtin.service:
+    name: "php{{ php_version }}-fpm"
+    state: started
+    enabled: true

@@ -1,0 +1,40 @@
+---
+- name: Install MariaDB and the Python client used by ansible.mysql
+  ansible.builtin.apt:
+    name:
+      - mariadb-server
+      - mariadb-client
+      - python3-pymysql
+    state: present
+
+- name: Bind MariaDB to loopback and disable LOCAL INFILE
+  ansible.builtin.copy:
+    dest: /etc/mysql/mariadb.conf.d/60-blueprint.cnf
+    content: |
+      # Managed by wordpress-vps-blueprint
+      [mysqld]
+      bind-address = 127.0.0.1
+      local-infile = 0
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart mariadb
+
+- name: Start and enable MariaDB
+  ansible.builtin.service:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Remove anonymous MariaDB accounts
+  ansible.mysql.mysql_user:
+    name: ""
+    host_all: true
+    state: absent
+    login_unix_socket: "{{ mariadb_socket }}"
+
+- name: Remove the MariaDB test database
+  ansible.mysql.mysql_db:
+    name: test
+    state: absent
+    login_unix_socket: "{{ mariadb_socket }}"
