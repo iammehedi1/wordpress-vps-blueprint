@@ -26,7 +26,19 @@ pass=0
 
 log() { printf '%s\n' "$*" | tee -a "$OUT"; }
 ok() { pass=$((pass + 1)); log "PASS  $*"; }
-fail() { log "FAIL  $*"; exit 1; }
+fail() { log "FAIL  $*"; diag; exit 1; }
+# Diagnostics go to the console only, not to the evidence file.
+diag() {
+  echo "---- diagnostics" >&2
+  for s in blog blogrestore; do
+    sudo ls -la "/srv/www/$s" "/srv/www/$s/public" >&2 2>&1 || true
+    id "$s" >&2 2>&1 || true
+    sudo tail -n 20 "/var/log/nginx/$s.error.log" >&2 2>&1 || true
+  done
+  id www-data >&2 || true
+  sudo ls -la /run/php /etc/php/8.3/fpm/pool.d >&2 2>&1 || true
+  sudo journalctl -u php8.3-fpm --no-pager -n 40 >&2 2>&1 || true
+}
 play() { ansible-playbook -i inventory/ci "$@"; }
 
 # recap <logfile> <host> [expected changed count]

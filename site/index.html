@@ -1,1 +1,224 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>wordpress-vps-blueprint</title></head><body><p>Walkthrough in progress.</p></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WordPress VPS Blueprint: architecture and recovery walkthrough</title>
+<meta name="description" content="An Ansible blueprint for one isolated WordPress-ready site on Ubuntu 24.04, with a scoped backup and a verified restore proven on a disposable CI VM.">
+<link rel="preload" href="fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+<meta name="theme-color" content="#fbfaf6">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <h1>WordPress VPS Blueprint</h1>
+    <p class="lede">An Ansible example that builds one isolated WordPress-ready site on Ubuntu 24.04: nginx, a dedicated PHP-FPM pool running as its own Linux user, MariaDB, and code the web process cannot change. It ships with a scoped backup and a restore that is checked end to end.</p>
+    <ul class="facts">
+      <li><strong>Target</strong> Ubuntu 24.04 LTS</li>
+      <li><strong>Scope</strong> one site, one restore</li>
+      <li><strong>Tested on</strong> a GitHub-hosted runner VM, not a VPS</li>
+      <li><strong>Data</strong> synthetic placeholders only</li>
+    </ul>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/iammehedi1/wordpress-vps-blueprint">View the repository</a>
+      <a class="btn" href="https://github.com/iammehedi1/wordpress-vps-blueprint/releases/latest">Download the playbooks</a>
+      <a class="btn" href="evidence/ci-evidence.txt">Read the CI evidence</a>
+    </div>
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 id="toc-title">On this page</h2>
+      <ol>
+        <li><a href="#architecture">Architecture</a></li>
+        <li><a href="#permissions">Who can write what</a></li>
+        <li><a href="#secrets">Secrets</a></li>
+        <li><a href="#backup">Backup</a></li>
+        <li><a href="#recovery">Recovery walkthrough</a></li>
+        <li><a href="#evidence">Evidence</a></li>
+        <li><a href="#limits">Known limits</a></li>
+      </ol>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap prose" tabindex="-1">
+
+<section id="architecture" aria-labelledby="h-architecture">
+  <h2 id="h-architecture">Architecture</h2>
+  <p>Six roles run in order: <code>base</code>, <code>mariadb</code>, <code>php_fpm</code>, <code>nginx</code>, <code>backup</code>, then <code>site</code>. The <code>site</code> role is where isolation happens. Every name in it comes from a handful of variables, so a second site is a second set of variables, not new code.</p>
+  <figure>
+    <div class="flow" role="list" aria-label="Request path for one site">
+      <div class="hop" role="listitem">
+        <h3>nginx</h3>
+        <p>One server block per site. Denies dotfiles and any PHP under <code>uploads/</code> or <code>cache/</code>. <code>/health.php</code> is loopback-only.</p>
+        <span class="via">unix socket, mode 0660</span>
+      </div>
+      <div class="hop" role="listitem">
+        <h3>PHP-FPM pool</h3>
+        <p>Runs as the site user, not <code>www-data</code>. <code>open_basedir</code> limits it to the site tree and a private tmp. Shell functions disabled.</p>
+        <span class="via">localhost socket</span>
+      </div>
+      <div class="hop" role="listitem">
+        <h3>MariaDB</h3>
+        <p>Bound to 127.0.0.1. One database and one user per site. The user has rights on its own database only.</p>
+        <span class="via">root over unix socket</span>
+      </div>
+      <div class="hop" role="listitem">
+        <h3>wpb-backup / wpb-restore</h3>
+        <p>Root-only scripts. They read a root-only site file, so no database password is stored for them.</p>
+      </div>
+    </div>
+    <figcaption>The request path for one site, left to right. The default <code>www</code> pool and the default nginx site are removed.</figcaption>
+  </figure>
+
+  <h3>Health-check site</h3>
+  <p>Instead of a full WordPress install, the site role deploys a small PHP page. <code>/health.php</code> reads a seeded row from the site database, hashes a known file in <code>uploads/</code>, and asks PHP whether the pool can write to its code, uploads and cache. It returns HTTP 200 only when the row is there, the file is there, and the write rules hold. Otherwise it returns 503.</p>
+  <div class="states">
+    <div class="state">
+      <h3><span class="yes">200</span> Healthy, after restore</h3>
+<pre tabindex="0" aria-label="Health response after restore"><code>{
+  "site": "blogrestore",
+  "db": { "status": "ok", "name": "blogrestore",
+          "record": { "id": 1, "label": "seed-record",
+                      "value": "synthetic-seed-record-v1" } },
+  "fixture": { "status": "ok", "sha256": "<!--SHA-->" },
+  "permissions": { "code_writable": false,
+                   "uploads_writable": true,
+                   "cache_writable": true },
+  "status": "ok"
+}</code></pre>
+    </div>
+    <div class="state">
+      <h3><span class="no">503</span> Empty target, before restore</h3>
+<pre tabindex="0" aria-label="Health response before restore"><code>{
+  "site": "blogrestore",
+  "db": { "status": "error", "code": 1146 },
+  "fixture": { "status": "missing",
+               "path": "wp-content/uploads/fixture/seed.txt" },
+  "permissions": { "code_writable": false,
+                   "uploads_writable": true,
+                   "cache_writable": true },
+  "status": "degraded"
+}</code></pre>
+    </div>
+  </div>
+  <p>Error 1146 means the table does not exist yet. The page reports error codes only, never messages, so it cannot leak credentials or paths.</p>
+</section>
+
+<section id="permissions" aria-labelledby="h-permissions">
+  <h2 id="h-permissions">Who can write what</h2>
+  <p>The site user owns only the directories WordPress must write to. Everything else belongs to root and is readable by the site group, which nginx joins so it can serve static files. Nothing is ever handed to <code>www-data</code> with <code>chown -R</code>.</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="perm-caption">
+    <table>
+      <caption id="perm-caption">Ownership under <code>/srv/www/blog</code> for the example site <code>blog</code></caption>
+      <thead>
+        <tr><th scope="col">Path</th><th scope="col">Owner : group</th><th scope="col">Mode</th><th scope="col">Pool can write</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>/srv/www/blog</code></td><td><code>root:blog</code></td><td><code>0750</code></td><td><span class="no">No</span></td></tr>
+        <tr><td><code>public/</code> (code)</td><td><code>root:blog</code></td><td><code>0750</code></td><td><span class="no">No</span></td></tr>
+        <tr><td><code>public/*.php</code></td><td><code>root:blog</code></td><td><code>0640</code></td><td><span class="no">No</span></td></tr>
+        <tr><td><code>public/wp-content/</code></td><td><code>root:blog</code></td><td><code>0750</code></td><td><span class="no">No</span></td></tr>
+        <tr><td><code>wp-content/uploads/</code></td><td><code>blog:blog</code></td><td><code>2750</code></td><td><span class="yes">Yes</span></td></tr>
+        <tr><td><code>wp-content/cache/</code></td><td><code>blog:blog</code></td><td><code>2750</code></td><td><span class="yes">Yes</span></td></tr>
+        <tr><td><code>tmp/</code> (PHP temp, sessions)</td><td><code>blog:blog</code></td><td><code>0700</code></td><td><span class="yes">Yes</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The setgid bit on <code>uploads/</code> and <code>cache/</code> keeps new files in the site group, so nginx can still read them. A second site gets its own user and group, so the two site users cannot read each other's trees. CI checks all of this as the real users, not by reading the playbook.</p>
+</section>
+
+<section id="secrets" aria-labelledby="h-secrets">
+  <h2 id="h-secrets">Secrets</h2>
+  <p>The repository holds no secrets. The example inventory points <code>wp_site_db_password</code> at <code>vault_wp_site_db_password</code>, which lives in an ansible-vault file you create. That file is gitignored. CI makes two throwaway passwords per run, masks them in the log, and passes them in through environment variables.</p>
+  <p>On the host the password exists in one place: the pool file <code>/etc/php/8.3/fpm/pool.d/blog.conf</code>, mode <code>0600</code> root. PHP-FPM reads it as root and hands it to the pool as an environment variable. The role refuses to run if the password is empty, still <code>CHANGE_ME</code>, shorter than 16 characters, or not letters and digits.</p>
+  <p class="label">Create the vault file (run on your machine)</p>
+<pre tabindex="0"><code>cp inventory/example/group_vars/wordpress/vault.yml.example \
+   inventory/example/group_vars/wordpress/vault.yml
+openssl rand -hex 24     # paste as vault_wp_site_db_password
+ansible-vault encrypt inventory/example/group_vars/wordpress/vault.yml</code></pre>
+</section>
+
+<section id="backup" aria-labelledby="h-backup">
+  <h2 id="h-backup">Backup</h2>
+  <p>A backup covers what a restore needs and nothing more: the site database and <code>wp-content/uploads</code>. Code and config come back from the playbook, not from the backup. Each set is a timestamped directory with four files.</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="set-caption">
+    <table>
+      <caption id="set-caption">Contents of one backup set</caption>
+      <thead><tr><th scope="col">File</th><th scope="col">What it holds</th></tr></thead>
+      <tbody>
+        <tr><td><code>db.sql.gz</code></td><td><code>mysqldump --single-transaction</code> of the site database, without <code>CREATE DATABASE</code>, so it can load into a database with another name</td></tr>
+        <tr><td><code>uploads.tar.gz</code></td><td>The <code>uploads/</code> tree only, numeric owners</td></tr>
+        <tr><td><code>manifest.txt</code></td><td>Source site, database, UTC time, scope</td></tr>
+        <tr><td><code>SHA256SUMS</code></td><td>Checksums of the three files above</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="label">Back up the site and fetch the set to the controller</p>
+<pre tabindex="0"><code>ansible-playbook playbooks/backup.yml --limit web1 --ask-vault-pass
+# set lands in backups/web1/&lt;UTC stamp&gt;/ (gitignored)</code></pre>
+</section>
+
+<section id="recovery" aria-labelledby="h-recovery">
+  <h2 id="h-recovery">Recovery walkthrough</h2>
+  <p>The restore is designed to go into a clean, separate instance first, so you can check it before you point traffic at it. This is the same path CI runs.</p>
+  <ol class="steps">
+    <li>
+      <strong>Provision the target as its own site.</strong>
+      Give it a new site name, port, database and password. Leave <code>wp_site_seed</code> off so it starts empty, and check that <code>/health.php</code> returns 503.
+<pre tabindex="0"><code>ansible-playbook playbooks/site.yml --limit restore_target</code></pre>
+    </li>
+    <li>
+      <strong>Run the restore playbook with a confirmation.</strong>
+      It refuses to run unless <code>restore_confirm</code> matches the target site name. It copies the set to a root-only staging directory on the host.
+<pre tabindex="0"><code>ansible-playbook playbooks/restore.yml --limit restore_target \
+  -e restore_from_local=backups/primary/&lt;stamp&gt; \
+  -e restore_confirm=blogrestore</code></pre>
+    </li>
+    <li>
+      <strong>wpb-restore verifies before it touches anything.</strong>
+      All three files must appear in <code>SHA256SUMS</code> and match. The tarball may only hold regular files and directories under <code>uploads/</code>: no absolute paths, no <code>..</code>, no links. If any check fails, it stops and nothing changes. CI proves this with a tampered set.
+    </li>
+    <li>
+      <strong>It saves the target's current state.</strong>
+      The target database and uploads are kept in <code>pre-restore-&lt;stamp&gt;/</code> under the root-only backup directory, so a wrong restore can be undone.
+    </li>
+    <li>
+      <strong>It imports the database, then swaps uploads.</strong>
+      The dump loads into the target's own database. Uploads are unpacked into a root-owned staging directory, given to the target site user only, set to <code>2750</code> and <code>0640</code>, and moved into place.
+    </li>
+    <li>
+      <strong>Check over HTTP.</strong>
+      <code>/health.php</code> on the target must return 200 with the same record and the same file checksum as the source, read from the target's own database.
+    </li>
+  </ol>
+</section>
+
+<section id="evidence" aria-labelledby="h-evidence">
+  <h2 id="h-evidence">Evidence from CI</h2>
+  <p class="note">This ran on a <strong>GitHub-hosted runner VM</strong> (the <code>ubuntu-24.04</code> image), with Ansible using <code>connection: local</code> against the same machine. It did not run on a VPS. Both sites, both databases and both pools lived on that one runner, on loopback ports 10601 and 10602. The excerpt below is unedited except that blank lines were removed. Passwords were generated per run and never printed.</p>
+  <!--EVIDENCE-->
+</section>
+
+<section id="limits" aria-labelledby="h-limits">
+  <h2 id="h-limits">Known limits</h2>
+  <ul>
+    <li>The site is a health-check page, not WordPress itself. The ownership model is built for WordPress, but installing core, plugins and updates is out of scope.</li>
+    <li>No TLS. Add certbot or a TLS-terminating proxy before real traffic.</li>
+    <li>nginx joins every site group so it can serve static files. nginx can therefore read every site's code, though no PHP pool can.</li>
+    <li>Tested on one disposable runner VM. Behaviour on a fresh cloud VPS, over SSH, has not been run here.</li>
+    <li>Backups stay on the host and the controller. Off-site copies, retention and encryption at rest are up to you.</li>
+    <li>A restore replaces the tables in the dump. Extra tables already in the target are left alone.</li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>MIT licensed. Every IP, host name and record here is a synthetic placeholder: RFC 5737 addresses, <code>example.test</code> names, generated passwords. Fonts: Source Serif 4 and IBM Plex, under the SIL Open Font License.</p>
+  </div>
+</footer>
+</body>
+</html>
