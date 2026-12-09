@@ -34,6 +34,16 @@
     append: true
   notify: Reload nginx
 
+# Created explicitly: otherwise the file module gives the implicit parent the first site's group and mode,
+# and every later site user is locked out of /srv/www.
+- name: Create the shared web root parent
+  ansible.builtin.file:
+    path: "{{ wp_site_root | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 # Code is root-owned and only group-readable: the pool (site user) and nginx can read it, nobody but root can change it.
 - name: Create read-only code directories
   ansible.builtin.file:
