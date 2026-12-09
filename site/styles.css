@@ -204,6 +204,7 @@ pre:focus-visible { outline-offset: 2px; }
   font-size: 0.78rem;
   color: var(--accent);
 }
+figure { margin: 0 0 1rem; }
 figcaption { font-size: 0.92rem; color: var(--muted); max-width: var(--measure); }
 
 /* Tables */
@@ -284,10 +285,10 @@ footer {
 }
 
 @media (max-width: 52rem) {
-  .flow { grid-template-columns: 1fr 1fr; }
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .flow .hop:nth-child(2) { border-right: 0; }
   .flow .hop:nth-child(-n + 2) { border-bottom: 1px solid var(--rule); }
-  .states { grid-template-columns: 1fr; }
+  .states { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 34rem) {
   body { font-size: 1rem; }
@@ -295,9 +296,9 @@ footer {
   h2 { font-size: 1.5rem; margin-top: 2.75rem; }
   header.top { padding-top: 2.25rem; }
   .lede { font-size: 1.08rem; }
-  .flow { grid-template-columns: 1fr; }
+  .flow { grid-template-columns: minmax(0, 1fr); }
   .flow .hop { border-right: 0; border-bottom: 1px solid var(--rule); }
   .flow .hop:last-child { border-bottom: 0; }
-  .evidence-meta { grid-template-columns: 1fr; }
+  .evidence-meta { grid-template-columns: minmax(0, 1fr); }
   .evidence-meta dd { margin-bottom: 0.5rem; }
 }

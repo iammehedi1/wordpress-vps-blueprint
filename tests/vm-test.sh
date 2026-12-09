@@ -138,13 +138,16 @@ echo "tampered" >> "$tampered/manifest.txt"
 if play playbooks/restore.yml --limit restore_target -e "restore_from_local=$PWD/$tampered" -e restore_confirm=blogrestore > "$EVID/restore-tampered.log" 2>&1; then
   fail "tampered set was restored"
 fi
-grep -o 'checksum verification failed; nothing restored' "$EVID/restore-tampered.log" | head -1 | sed 's/^/      /' | tee -a "$OUT"
+grep -q 'checksum verification failed; nothing restored' "$EVID/restore-tampered.log" || fail "tampered restore failed for an unexpected reason"
+log "      wpb-restore: checksum verification failed; nothing restored"
 [[ $(health "$RESTORE_URL" restore-after-tamper) == 503 ]] || fail "target changed after refused restore"
 ok "tampered set rejected, target unchanged"
 
 log "== 9. Restore the fixture into the isolated target"
 play playbooks/restore.yml --limit restore_target -e "restore_from_local=$PWD/$set_dir" -e restore_confirm=blogrestore > "$EVID/restore.log" 2>&1 || { tail -50 "$EVID/restore.log"; fail "restore"; }
-grep -oE 'restored [a-z0-9]+ backup [0-9TZ]+ into [a-z0-9]+' "$EVID/restore.log" | head -1 | sed 's/^/      /' | tee -a "$OUT"
+msg=$(grep -oE 'restored [a-z0-9]+ backup created [0-9TZ]+ into [a-z0-9]+' "$EVID/restore.log" | head -1 || true)
+[[ -n $msg ]] || fail "restore playbook did not report a restore"
+log "      $msg"
 code=$(health "$RESTORE_URL" restore-after)
 jq -c '{status, site, db: .db.name, record: .db.record.value, sha256: .fixture.sha256, permissions}' "$EVID/restore-after.json" | tee -a "$OUT"
 [[ $code == 200 ]] || fail "restored target HTTP $code"

@@ -56,4 +56,6 @@ fi
 mv "$stage/uploads" "$content/uploads"
 rmdir "$stage"
 
-echo "restored $(grep '^site=' "$src/manifest.txt" | cut -d= -f2) backup $(basename "$src") into $site; previous state kept in $safety"
+src_site=$(grep '^site=' "$src/manifest.txt" | cut -d= -f2)
+src_time=$(grep '^created_utc=' "$src/manifest.txt" | cut -d= -f2)
+echo "restored $src_site backup created $src_time into $site; previous state kept in $safety"
