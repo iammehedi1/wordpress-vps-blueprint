@@ -1,0 +1,82 @@
+# Release notes
+
+## v0.1.0 (2026-12-09)
+
+First public release: one site, one restore.
+
+### Tested commits
+
+| Commit | What changed | CI run | Result |
+|---|---|---|---|
+| `0d5f24da50e5` | Last change to playbooks, roles, scripts and the VM test | [48337048130](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/48337048130) | success, 16/16 VM checks; this run is the evidence on the Pages walkthrough |
+| `ef2ff413341c` | Walkthrough evidence only | [48338030846](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/48338030846) | success, 16/16 VM checks |
+
+Later commits change only `site/` CSS and docs. CI runs on every push to `main`. The final commit and its CI run are listed in the lead's report.
+
+### Where the VM tests ran
+
+On a **GitHub-hosted runner VM** (`ubuntu-24.04` image, Ubuntu 24.04.5 LTS, runner image `ubuntu24 20261129.29.1`), with Ansible using `connection: local` against that same machine. They did not run on a VPS. Both sites, both databases and both PHP-FPM pools were on that one runner, on loopback ports 10601 and 10602. Versions installed by the playbook: nginx 1.24.0, PHP 8.3.6, MariaDB 10.11.14.
+
+The workflow purges the MySQL 8 that the runner image ships, before the run. That step is CI-only and is not part of the roles.
+
+### Checks run locally (macOS controller, no target)
+
+Ansible 15.1.0 / ansible-core 2.22.1 from Homebrew; ansible-lint 26.11.1, yamllint 1.38.0 and shellcheck (shellcheck-py) in `.venv`; PHP from Homebrew.
+
+```sh
+.venv/bin/yamllint .                                   # pass
+.venv/bin/ansible-lint                                 # pass, production profile
+ansible-playbook -i inventory/example playbooks/site.yml --syntax-check   # pass
+ansible-playbook -i inventory/ci playbooks/backup.yml --syntax-check      # pass
+ansible-playbook -i inventory/ci playbooks/restore.yml --syntax-check     # pass
+.venv/bin/shellcheck roles/backup/files/wpb-backup roles/backup/files/wpb-restore tests/vm-test.sh   # pass
+php -l roles/site/files/health.php roles/site/files/index.php                                        # pass
+```
+
+No playbook was run against a machine locally. There is no local Docker or VM.
+
+### Checks run in CI (`.github/workflows/ci.yml`)
+
+Job `lint`: yamllint, ansible-lint (production profile), `--syntax-check` of all three playbooks against both inventories, shellcheck, `php -l`.
+
+Job `vm-test`: `tests/vm-test.sh` on the runner VM, 16 checks:
+
+1. Primary site provisions (run 1: `changed=29`).
+2. Second run on the primary reports `changed=0`.
+3. `/health.php` returns 200; the seeded record matches the inventory and the fixture SHA-256 matches the file in the repo.
+4. As the real users: the site user cannot write `public/` or `health.php`.
+5. The site user can write `uploads/` and `cache/`.
+6. No path under `/srv/www` is owned by `www-data`.
+7. A PHP file dropped into `uploads/` returns HTTP 403.
+8. Backup runs, the set is fetched to the controller, and `sha256sum -c` passes.
+9. An isolated second instance (user, pool, DB, port 10602) provisions, and its second run reports `changed=0`.
+10. The empty second instance returns 503 (`db` error 1146, fixture missing).
+11. The two site users cannot read each other's trees.
+12. The second DB user is denied on the primary database.
+13. A tampered set (manifest changed) is refused with "checksum verification failed; nothing restored", and the target is unchanged.
+14. The real set restores; the target returns 200 with the same record and checksum, read from its own database `blogrestore`.
+15. The primary is still healthy after the restore.
+16. Re-provisioning the restored target reports `changed=0`.
+
+Evidence is in each run's job summary and in the `vm-test-evidence` artifact. A copy from run 48337048130 is at `site/evidence/ci-evidence.txt`. Only blank lines were removed. It contains no host names, runner paths or passwords.
+
+Fixed during CI: on the second instance, `/health.php` first returned 404. The file module had given the implicitly created `/srv/www` the first site's group and mode `0750`, so the second site user could not traverse it. The site role now creates `/srv/www` explicitly as `root:root 0755`.
+
+### Publication
+
+- Repository: https://github.com/iammehedi1/wordpress-vps-blueprint (public, created with `gh repo create` after `gh api user` returned `iammehedi1`).
+- Pages: https://iammehedi1.github.io/wordpress-vps-blueprint/ (deployed by `.github/workflows/pages.yml`).
+- Release: https://github.com/iammehedi1/wordpress-vps-blueprint/releases/tag/v0.1.0 with `wordpress-vps-blueprint-v0.1.0.zip` and its `.sha256`. The zip holds `ansible.cfg`, `collections/`, `inventory/`, `playbooks/`, `roles/`, `tests/`, `requirements-dev.txt`, the lint configs, `README.md`, `LICENSE` and this file. Built with `git archive` from the tagged commit.
+
+### Verification of the published site
+
+Checked at the live URL after the Pages deploy for `ef2ff413341c`:
+
+- `curl -sSfI` returned 200 for the page, `styles.css`, `evidence/ci-evidence.txt` and all three font files.
+- Playwright Chromium at 1440x900 and 390x844: no horizontal scroll (`scrollWidth` equals the viewport width), all three webfonts loaded, no HTTP errors.
+- Keyboard: Tab reaches 22 stops in reading order. Each one shows a 3px outline. The skip link moves focus to `main`. Code blocks and tables that scroll can be focused.
+- Found and fixed afterwards: two inline links in the evidence block were 20px tall (now 44px), and the permission tables scrolled sideways at 390px (now they wrap and fit). The live page was checked again after this fix; see the lead's report.
+
+### Known blockers
+
+None. Not run: provisioning over SSH against a real cloud VPS.

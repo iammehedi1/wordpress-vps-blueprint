@@ -267,6 +267,8 @@ ol.steps pre { margin-bottom: 0.25rem; }
 }
 .evidence-meta dt { color: var(--muted); }
 .evidence-meta dd { margin: 0; overflow-wrap: anywhere; }
+.evidence-meta a { display: inline-flex; align-items: center; min-height: 44px; }
+.evidence-meta dt { align-self: center; }
 .note {
   max-width: var(--measure);
   padding: 0.9rem 1.1rem;
@@ -301,4 +303,6 @@ footer {
   .flow .hop:last-child { border-bottom: 0; }
   .evidence-meta { grid-template-columns: minmax(0, 1fr); }
   .evidence-meta dd { margin-bottom: 0.5rem; }
+  td code { white-space: normal; overflow-wrap: anywhere; }
+  th, td { padding-right: 0.6rem; }
 }
