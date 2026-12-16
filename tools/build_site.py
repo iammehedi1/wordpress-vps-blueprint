@@ -214,7 +214,7 @@ def build(args):
     slots["f2b"] = pre(excerpt("fail2ban-status.txt") + "\n\n" + excerpt("fail2ban-regex-wpb-wordpress-login.txt", r"^(Failregex|Lines):")
                        + "\n" + excerpt("fail2ban-regex-wpb-xmlrpc.txt", r"^(Failregex|Lines):"), "fail2ban status and filter test")
     evidence_txt = (ev / "vm" / "ci-evidence.txt").read_text()
-    slots["ban"] = pre("\n".join(ln.strip() for ln in evidence_txt.splitlines() if ln.strip().startswith("ufw:")) or "(no ufw line)", "UFW rule added by fail2ban")
+    slots["ban"] = pre("\n".join(ln.strip() for ln in evidence_txt.splitlines() if ln.strip().startswith(("banned:", "ufw:"))) or "(no ban lines)", "fail2ban ban and UFW rule")
 
     def by_section(prefix):
         return [c for c in checks if c["section"].startswith(prefix)]

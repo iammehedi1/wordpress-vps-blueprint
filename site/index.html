@@ -3,300 +3,218 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WordPress VPS Blueprint: architecture and recovery walkthrough</title>
-<meta name="description" content="An Ansible blueprint for one isolated WordPress-ready site on Ubuntu 24.04, with a scoped backup and a verified restore proven on a disposable CI VM.">
+<title>WordPress VPS Blueprint: multi-site Ansible roles with CI evidence</title>
+<meta name="description" content="Ansible roles for an Ubuntu 24.04 VPS hosting several isolated WordPress sites: per-site Linux user, PHP-FPM pool, DB and Redis ACL user, RAM-based pool sizing, UFW, fail2ban, WooCommerce-safe fastcgi cache and a verified restore drill, proven in CI.">
 <link rel="preload" href="fonts/ibm-plex-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <meta name="theme-color" content="#fbfaf6">
+<script type="module" src="js/app.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
+<div class="layout">
 <header class="top">
-  <div class="wrap">
-    <h1>WordPress VPS Blueprint</h1>
-    <p class="lede">An Ansible example that builds one isolated WordPress-ready site on Ubuntu 24.04: nginx, a dedicated PHP-FPM pool running as its own Linux user, MariaDB, and code the web process cannot change. It ships with a scoped backup and a restore that is checked end to end.</p>
-    <ul class="facts">
-      <li><strong>Target</strong> Ubuntu 24.04 LTS</li>
-      <li><strong>Scope</strong> one site, one restore</li>
-      <li><strong>Tested on</strong> a GitHub-hosted runner VM, not a VPS</li>
-      <li><strong>Data</strong> synthetic placeholders only</li>
-    </ul>
-    <div class="actions">
-      <a class="btn primary" href="https://github.com/iammehedi1/wordpress-vps-blueprint">View the repository</a>
-      <a class="btn" href="https://github.com/iammehedi1/wordpress-vps-blueprint/releases/latest">Download the playbooks</a>
-      <a class="btn" href="evidence/ci-evidence.txt">Read the CI evidence</a>
-    </div>
-    <nav class="toc" aria-labelledby="toc-title">
-      <h2 id="toc-title">On this page</h2>
-      <ol>
-        <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#permissions">Who can write what</a></li>
-        <li><a href="#secrets">Secrets</a></li>
-        <li><a href="#backup">Backup</a></li>
-        <li><a href="#recovery">Recovery walkthrough</a></li>
-        <li><a href="#evidence">Evidence</a></li>
-        <li><a href="#limits">Known limits</a></li>
-      </ol>
-    </nav>
+  <h1>WordPress VPS Blueprint</h1>
+  <p class="lede">Ansible roles that turn one Ubuntu 24.04 VPS into a host for several WordPress sites. Each site gets its own Linux user, PHP-FPM pool, database user and Redis ACL user. Pools are sized from the host's RAM, and the host is hardened with UFW, fail2ban, an SSH drop-in and a WooCommerce-safe page cache. Everything below was produced by one CI run.</p>
+  <!--slot:run-->
+  <div class="actions">
+    <a class="btn primary" href="https://github.com/iammehedi1/wordpress-vps-blueprint">Repository</a>
+    <a class="btn" href="https://github.com/iammehedi1/wordpress-vps-blueprint/releases/latest">Latest release</a>
+    <a class="btn" href="evidence/vm/results.json">Raw evidence (JSON)</a>
   </div>
 </header>
 
-<main id="main" class="wrap prose" tabindex="-1">
+<nav class="toc" aria-label="On this page">
+  <ol>
+    <li><a href="#proof">What one run proves</a></li>
+    <li><a href="#layout">Host layout</a></li>
+    <li><a href="#capacity">Capacity plan</a></li>
+    <li><a href="#cache">Cache rules</a></li>
+    <li><a href="#hardening">Hardening</a></li>
+    <li><a href="#restore">Restore drill</a></li>
+    <li><a href="#checks">Every check</a></li>
+    <li><a href="#limits">Limits</a></li>
+  </ol>
+</nav>
 
-<section id="architecture" aria-labelledby="h-architecture">
-  <h2 id="h-architecture">Architecture</h2>
-  <p>Six roles run in order: <code>base</code>, <code>mariadb</code>, <code>php_fpm</code>, <code>nginx</code>, <code>backup</code>, then <code>site</code>. The <code>site</code> role is where isolation happens. Every name in it comes from a handful of variables, so a second site is a second set of variables, not new code.</p>
+<main id="main" class="prose" tabindex="-1">
+
+<section id="proof" aria-labelledby="h-proof">
+  <h2 id="h-proof">What one run proves</h2>
+  <p>CI provisions the blueprint twice per push. The runner VM job applies it to the GitHub-hosted Ubuntu 24.04 VM itself with four sites, then attacks it: cross-site reads, cache-poisoning requests, brute-force logins, hostile backup archives. The Molecule job applies it to a clean Ubuntu 24.04 container with three different sites and verifies with testinfra. This page was built from <!--slot:totals--> in that run. Neither is a cloud VPS reached over SSH.</p>
+  <p>The second run must report <code>changed=0</code>. A role that rewrites a file or restarts a service on every run hides real drift, so idempotence is a hard gate in both jobs.</p>
+  <!--slot:recaps-->
+  <!--slot:sections-->
+</section>
+
+<section id="layout" aria-labelledby="h-layout">
+  <h2 id="h-layout">Host layout</h2>
+  <p>Sites are a list. Each item names a site and optionally its weight, worker size and process manager; <code>wpb_normalize_sites</code> fills defaults and rejects anything that would break isolation (duplicate names or DB users, a password shorter than 16 characters, a <code>CHANGE_ME</code> left in the vault). The roles then build one stack per site:</p>
   <figure>
     <div class="flow" role="list" aria-label="Request path for one site">
       <div class="hop" role="listitem">
-        <h3>nginx</h3>
-        <p>One server block per site. Denies dotfiles and any PHP under <code>uploads/</code> or <code>cache/</code>. <code>/health.php</code> is loopback-only.</p>
-        <span class="via">unix socket, mode 0660</span>
+        <h3>nginx server block</h3>
+        <p>Name-based, with a catch-all that answers unknown hosts with 444 and rejects unknown TLS names. fastcgi cache zone per site.</p>
+        <span class="via">unix socket 0660</span>
       </div>
       <div class="hop" role="listitem">
         <h3>PHP-FPM pool</h3>
-        <p>Runs as the site user, not <code>www-data</code>. <code>open_basedir</code> limits it to the site tree and a private tmp. Shell functions disabled.</p>
-        <span class="via">localhost socket</span>
+        <p>Runs as the site user. <code>open_basedir</code>, private tmp, shell functions disabled, slowlog and a loopback status page.</p>
+        <span class="via">env, from a 0600 pool file</span>
       </div>
       <div class="hop" role="listitem">
-        <h3>MariaDB</h3>
-        <p>Bound to 127.0.0.1. One database and one user per site. The user has rights on its own database only.</p>
-        <span class="via">root over unix socket</span>
+        <h3>MariaDB user</h3>
+        <p>Privileges on its own database only. Loopback bind, <code>local-infile</code> off.</p>
+        <span class="via">127.0.0.1</span>
       </div>
       <div class="hop" role="listitem">
-        <h3>wpb-backup / wpb-restore</h3>
-        <p>Root-only scripts. They read a root-only site file, so no database password is stored for them.</p>
+        <h3>Redis ACL user</h3>
+        <p>Keys and channels under its own prefix only. No <code>FLUSHALL</code>, <code>KEYS</code> or <code>CONFIG</code>. Default user off.</p>
+        <span class="via">127.0.0.1, ACL file</span>
       </div>
     </div>
-    <figcaption>The request path for one site, left to right. The default <code>www</code> pool and the default nginx site are removed.</figcaption>
+    <figcaption>One site's stack. Code under <code>public/</code> is owned by root and only group-readable, so the pool can run it but not change it; only <code>uploads/</code>, <code>cache/</code> and <code>tmp/</code> are writable by the site user.</figcaption>
   </figure>
+  <p>The runner VM test checks the isolation from the inside, as the real users and credentials:</p>
+  <!--slot:isolation-checks-->
+</section>
 
-  <h3>Health-check site</h3>
-  <p>Instead of a full WordPress install, the site role deploys a small PHP page. <code>/health.php</code> reads a seeded row from the site database, hashes a known file in <code>uploads/</code>, and asks PHP whether the pool can write to its code, uploads and cache. It returns HTTP 200 only when the row is there, the file is there, and the write rules hold. Otherwise it returns 503.</p>
-  <div class="states">
-    <div class="state">
-      <h3><span class="yes">200</span> Healthy, after restore</h3>
-<pre tabindex="0" aria-label="Health response after restore"><code>{
-    &quot;site&quot;: &quot;blogrestore&quot;,
-    &quot;db&quot;: {
-        &quot;status&quot;: &quot;ok&quot;,
-        &quot;name&quot;: &quot;blogrestore&quot;,
-        &quot;record&quot;: {
-            &quot;id&quot;: 1,
-            &quot;label&quot;: &quot;seed-record&quot;,
-            &quot;value&quot;: &quot;synthetic-seed-record-v1&quot;
-        }
-    },
-    &quot;fixture&quot;: {
-        &quot;status&quot;: &quot;ok&quot;,
-        &quot;path&quot;: &quot;wp-content/uploads/fixture/seed.txt&quot;,
-        &quot;sha256&quot;: &quot;0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18&quot;
-    },
-    &quot;permissions&quot;: {
-        &quot;code_writable&quot;: false,
-        &quot;uploads_writable&quot;: true,
-        &quot;cache_writable&quot;: true
-    },
-    &quot;status&quot;: &quot;ok&quot;
-}</code></pre>
+<section id="capacity" aria-labelledby="h-capacity">
+  <h2 id="h-capacity">Capacity plan</h2>
+  <p>A pool sized by guesswork either sits idle or pushes the host into swap at peak. The <code>plan</code> role splits RAM in a fixed order and gives what is left to PHP-FPM, shared by weight. The same numbers set MariaDB's buffer pool and <code>max_connections</code> (one connection per worker, plus headroom) and Redis <code>maxmemory</code>.</p>
+  <pre tabindex="0" aria-label="Capacity formula"><code>os_reserve   = max(512, 10% of RAM)
+innodb_pool  = clamp(25% of RAM, 128, 16384), rounded down to 128 MB chunks
+redis_budget = clamp(5% of RAM, 64, 1024) x 1.25 for fragmentation
+php_budget   = RAM - os_reserve - innodb_pool - 256 (MariaDB) - redis_budget - 128 (OPcache) - 32 (FPM master)
+max_children = clamp(floor(php_budget x weight / total_weight / worker_mb), min_children, max_children_cap)
+max_connections = sum(max_children) + 20</code></pre>
+  <p>If the minimum pools do not fit, the play fails instead of overcommitting. The arithmetic is integer-only, so the Ansible filter and this page's calculator (the same logic ported to JavaScript) agree exactly; CI checks both against <a href="https://github.com/iammehedi1/wordpress-vps-blueprint/blob/main/tests/capacity/cases.json">eight golden cases</a> and 3,000 random hosts.</p>
+  <!--slot:plan-ci-->
+  <!--slot:plan-json-->
+
+  <h3 id="h-calc">Try your own host</h3>
+  <p class="label">Starts from the CI plan above. Measure <code>worker_mb</code> on a real site with <code>ps -o rss= -u &lt;site&gt;</code> at peak, not from <code>memory_limit</code>.</p>
+  <form id="calc" class="calc" novalidate aria-labelledby="h-calc">
+    <div class="calc-host">
+      <label for="mem">Host RAM (MB)</label>
+      <input id="mem" name="mem" type="number" inputmode="numeric" min="512" max="1048576" step="256" value="4096" required aria-describedby="mem-help">
+      <div class="presets" role="group" aria-label="RAM presets">
+        <button type="button" data-mem="2048">2 GB</button>
+        <button type="button" data-mem="4096">4 GB</button>
+        <button type="button" data-mem="8192">8 GB</button>
+        <button type="button" data-mem="16384">16 GB</button>
+        <button type="button" data-mem="32768">32 GB</button>
+      </div>
+      <p id="mem-help" class="help">512 MB minimum.</p>
     </div>
-    <div class="state">
-      <h3><span class="no">503</span> Empty target, before restore</h3>
-<pre tabindex="0" aria-label="Health response before restore"><code>{
-    &quot;site&quot;: &quot;blogrestore&quot;,
-    &quot;db&quot;: {
-        &quot;status&quot;: &quot;error&quot;,
-        &quot;code&quot;: 1146
-    },
-    &quot;fixture&quot;: {
-        &quot;status&quot;: &quot;missing&quot;,
-        &quot;path&quot;: &quot;wp-content/uploads/fixture/seed.txt&quot;
-    },
-    &quot;permissions&quot;: {
-        &quot;code_writable&quot;: false,
-        &quot;uploads_writable&quot;: true,
-        &quot;cache_writable&quot;: true
-    },
-    &quot;status&quot;: &quot;degraded&quot;
-}</code></pre>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Sites to plan">
+      <table class="sites-edit">
+        <caption>Sites</caption>
+        <thead><tr><th scope="col">Site</th><th scope="col">Weight</th><th scope="col">Worker MB</th><th scope="col">pm</th><th scope="col">Min</th><th scope="col">Cap</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
+        <tbody id="site-rows"></tbody>
+      </table>
     </div>
+    <div class="calc-actions">
+      <button type="button" id="add-site" class="btn">Add a site</button>
+      <button type="button" id="reset" class="btn">Reset to the CI plan</button>
+    </div>
+    <details class="knobs">
+      <summary>Tuning knobs</summary>
+      <div class="knob-grid">
+        <label>InnoDB buffer pool, % of RAM <input type="number" name="mariadb_buffer_pool_pct" min="5" max="80" value="25"></label>
+        <label>Redis maxmemory, % of RAM <input type="number" name="redis_maxmemory_pct" min="1" max="50" value="5"></label>
+        <label>OS reserve, % of RAM <input type="number" name="reserved_os_pct" min="5" max="50" value="10"></label>
+        <label>OPcache MB <input type="number" name="opcache_mb" min="32" max="2048" value="128"></label>
+      </div>
+    </details>
+  </form>
+  <div id="calc-out" class="calc-out" aria-live="polite">
+    <p class="calc-status" id="calc-status">The calculator needs JavaScript; the CI plan table above is static.</p>
+    <div class="membar" id="membar" role="group" aria-label="RAM split"></div>
+    <p class="bar-detail" id="bar-detail"></p>
+    <ul class="legend" id="legend"></ul>
+    <div id="pools-out"></div>
   </div>
-  <p>Both responses are the real bodies from the CI run below, unedited. Error 1146 means the table does not exist yet. The page reports error codes only, never messages, so it cannot leak credentials or paths.</p>
 </section>
 
-<section id="permissions" aria-labelledby="h-permissions">
-  <h2 id="h-permissions">Who can write what</h2>
-  <p>The site user owns only the directories WordPress must write to. Everything else belongs to root and is readable by the site group, which nginx joins so it can serve static files. Nothing is ever handed to <code>www-data</code> with <code>chown -R</code>.</p>
-  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="perm-caption">
-    <table>
-      <caption id="perm-caption">Ownership under <code>/srv/www/blog</code> for the example site <code>blog</code></caption>
-      <thead>
-        <tr><th scope="col">Path</th><th scope="col">Owner : group</th><th scope="col">Mode</th><th scope="col">Pool can write</th></tr>
-      </thead>
-      <tbody>
-        <tr><td><code>/srv/www/blog</code></td><td><code>root:blog</code></td><td><code>0750</code></td><td><span class="no">No</span></td></tr>
-        <tr><td><code>public/</code> (code)</td><td><code>root:blog</code></td><td><code>0750</code></td><td><span class="no">No</span></td></tr>
-        <tr><td><code>public/*.php</code></td><td><code>root:blog</code></td><td><code>0640</code></td><td><span class="no">No</span></td></tr>
-        <tr><td><code>public/wp-content/</code></td><td><code>root:blog</code></td><td><code>0750</code></td><td><span class="no">No</span></td></tr>
-        <tr><td><code>wp-content/uploads/</code></td><td><code>blog:blog</code></td><td><code>2750</code></td><td><span class="yes">Yes</span></td></tr>
-        <tr><td><code>wp-content/cache/</code></td><td><code>blog:blog</code></td><td><code>2750</code></td><td><span class="yes">Yes</span></td></tr>
-        <tr><td><code>tmp/</code> (PHP temp, sessions)</td><td><code>blog:blog</code></td><td><code>0700</code></td><td><span class="yes">Yes</span></td></tr>
-      </tbody>
-    </table>
-  </div>
-  <p>The setgid bit on <code>uploads/</code> and <code>cache/</code> keeps new files in the site group, so nginx can still read them. A second site gets its own user and group, so the two site users cannot read each other's trees. CI checks all of this as the real users, not by reading the playbook.</p>
+<section id="cache" aria-labelledby="h-cache">
+  <h2 id="h-cache">Cache rules</h2>
+  <p>Anonymous pages are cached by nginx for 10 minutes. Anything that belongs to one customer must reach PHP every time, or the next visitor sees someone else's cart. Four <code>map</code> blocks each return a short reason or nothing; any reason skips both lookup and storage, and the joined reasons go out in <code>X-WPB-Cache-Skip</code>, so a bypass explains itself from <code>curl -I</code>.</p>
+  <p>Two details matter. The URI map reads <code>$request_uri</code>, not <code>$uri</code>: by the time the PHP location evaluates it, <code>try_files</code> has rewritten <code>$uri</code> to <code>/index.php</code> and every path would look cacheable. And any query string bypasses, which costs hits on <code>utm_</code> links but can never cache <code>?add-to-cart=</code> or a search.</p>
+  <!--slot:cache-->
+  <p class="label">A POST never consults the cache (<code>fastcgi_cache_methods</code> is GET and HEAD), so its status is empty; the map still names the reason. Rendered config: <a href="https://github.com/iammehedi1/wordpress-vps-blueprint/blob/main/docs/rendered/ci/nginx/conf.d-wpb-cache-maps.conf">cache maps</a>, <a href="https://github.com/iammehedi1/wordpress-vps-blueprint/blob/main/docs/rendered/ci/nginx/shop.conf">shop server block</a>.</p>
 </section>
 
-<section id="secrets" aria-labelledby="h-secrets">
-  <h2 id="h-secrets">Secrets</h2>
-  <p>The repository holds no secrets. The example inventory points <code>wp_site_db_password</code> at <code>vault_wp_site_db_password</code>, which lives in an ansible-vault file you create. That file is gitignored. CI makes two throwaway passwords per run, masks them in the log, and passes them in through environment variables.</p>
-  <p>On the host the password exists in one place: the pool file <code>/etc/php/8.3/fpm/pool.d/blog.conf</code>, mode <code>0600</code> root. PHP-FPM reads it as root and hands it to the pool as an environment variable. The role refuses to run if the password is empty, still <code>CHANGE_ME</code>, shorter than 16 characters, or not letters and digits.</p>
-  <p class="label">Create the vault file (run on your machine)</p>
-<pre tabindex="0"><code>cp inventory/example/group_vars/wordpress/vault.yml.example \
-   inventory/example/group_vars/wordpress/vault.yml
-openssl rand -hex 24     # paste as vault_wp_site_db_password
-ansible-vault encrypt inventory/example/group_vars/wordpress/vault.yml</code></pre>
+<section id="hardening" aria-labelledby="h-hardening">
+  <h2 id="h-hardening">Hardening</h2>
+
+  <h3>Firewall</h3>
+  <p>UFW denies incoming traffic by default, rate-limits SSH and opens the web ports. Rules are added before UFW is enabled, so the run cannot cut its own SSH session.</p>
+  <!--slot:ufw-->
+
+  <h3>fail2ban</h3>
+  <p>Three jails: <code>sshd</code> from the journal, and <code>wpb-wordpress-login</code> and <code>wpb-xmlrpc</code> from every site's access log. WordPress answers a failed login with 200 and a successful one with 302, so the login filter counts POSTs that got 200, 403 or 429 and ignores 302. Each filter is tested against a <a href="https://github.com/iammehedi1/wordpress-vps-blueprint/blob/main/tests/fixtures/fail2ban/access.log">fixture log</a> with exact match counts. In front of fail2ban, nginx <code>limit_req</code> allows 10 login POSTs a minute per address with a burst of 5.</p>
+  <!--slot:f2b-->
+  <p>Live: seven failed-login lines from <code>203.0.113.50</code> (a documentation address, appended to a real access log) produced a ban. Whether the UFW action added its rule is recorded but not yet asserted (see Limits):</p>
+  <!--slot:ban-->
+
+  <h3>SSH</h3>
+  <p>A drop-in at <code>sshd_config.d/10-wpb.conf</code>. sshd keeps the first value it reads, and Ubuntu includes the drop-ins at the top of <code>sshd_config</code>, so <code>10-</code> wins over cloud-init's <code>50-cloud-init.conf</code>, which turns passwords back on. Before disabling passwords, the role checks that the Ansible user has an <code>authorized_keys</code> file. The effective configuration, from <code>sshd -T</code>:</p>
+  <!--slot:sshd-->
+
+  <h3>TLS and the catch-all server</h3>
+  <p>TLS sites get a 443 server with the Mozilla intermediate profile and a port-80 server that only serves ACME challenges and redirects. CI never contacts Let's Encrypt: <code>wpb_tls_issue: false</code> writes the certbot command (staging CA by default) but does not run it, and nginx serves the snakeoil certificate. HSTS is only sent once a production certificate is in place.</p>
+  <!--slot:tls-checks-->
+
+  <h3>Updates and shared memory</h3>
+  <p>unattended-upgrades applies security updates only, with an explicit reboot policy (off by default). One FPM master means one OPcache segment for every pool, so <code>opcache.validate_permission=1</code> makes OPcache check that the requesting pool's user can read a script before serving it from the cache.</p>
 </section>
 
-<section id="backup" aria-labelledby="h-backup">
-  <h2 id="h-backup">Backup</h2>
-  <p>A backup covers what a restore needs and nothing more: the site database and <code>wp-content/uploads</code>. Code and config come back from the playbook, not from the backup. Each set is a timestamped directory with four files.</p>
-  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="set-caption">
-    <table>
-      <caption id="set-caption">Contents of one backup set</caption>
-      <thead><tr><th scope="col">File</th><th scope="col">What it holds</th></tr></thead>
-      <tbody>
-        <tr><td><code>db.sql.gz</code></td><td><code>mysqldump --single-transaction</code> of the site database, without <code>CREATE DATABASE</code>, so it can load into a database with another name</td></tr>
-        <tr><td><code>uploads.tar.gz</code></td><td>The <code>uploads/</code> tree only, numeric owners</td></tr>
-        <tr><td><code>manifest.txt</code></td><td>Source site, database, UTC time, scope</td></tr>
-        <tr><td><code>SHA256SUMS</code></td><td>Checksums of the three files above</td></tr>
-      </tbody>
-    </table>
-  </div>
-  <p class="label">Back up the site and fetch the set to the controller</p>
-<pre tabindex="0"><code>ansible-playbook playbooks/backup.yml --limit web1 --ask-vault-pass
-# set lands in backups/web1/&lt;UTC stamp&gt;/ (gitignored)</code></pre>
-</section>
-
-<section id="recovery" aria-labelledby="h-recovery">
-  <h2 id="h-recovery">Recovery walkthrough</h2>
-  <p>The restore is designed to go into a clean, separate instance first, so you can check it before you point traffic at it. This is the same path CI runs.</p>
+<section id="restore" aria-labelledby="h-restore">
+  <h2 id="h-restore">Restore drill</h2>
+  <p>A backup that was never restored is a hope. CI backs up every site, then restores <code>blog</code>'s set into <code>blogrestore</code>, a separate site with its own user, database and Redis prefix:</p>
   <ol class="steps">
-    <li>
-      <strong>Provision the target as its own site.</strong>
-      Give it a new site name, port, database and password. Leave <code>wp_site_seed</code> off so it starts empty, and check that <code>/health.php</code> returns 503.
-<pre tabindex="0"><code>ansible-playbook playbooks/site.yml --limit restore_target</code></pre>
-    </li>
-    <li>
-      <strong>Run the restore playbook with a confirmation.</strong>
-      It refuses to run unless <code>restore_confirm</code> matches the target site name. It copies the set to a root-only staging directory on the host.
-<pre tabindex="0"><code>ansible-playbook playbooks/restore.yml --limit restore_target \
-  -e restore_from_local=backups/primary/&lt;stamp&gt; \
-  -e restore_confirm=blogrestore</code></pre>
-    </li>
-    <li>
-      <strong>wpb-restore verifies before it touches anything.</strong>
-      All three files must appear in <code>SHA256SUMS</code> and match. The tarball may only hold regular files and directories under <code>uploads/</code>: no absolute paths, no <code>..</code>, no links. If any check fails, it stops and nothing changes. CI proves this with a tampered set.
-    </li>
-    <li>
-      <strong>It saves the target's current state.</strong>
-      The target database and uploads are kept in <code>pre-restore-&lt;stamp&gt;/</code> under the root-only backup directory, so a wrong restore can be undone.
-    </li>
-    <li>
-      <strong>It imports the database, then swaps uploads.</strong>
-      The dump loads into the target's own database. Uploads are unpacked into a root-owned staging directory, given to the target site user only, set to <code>2750</code> and <code>0640</code>, and moved into place.
-    </li>
-    <li>
-      <strong>Check over HTTP.</strong>
-      <code>/health.php</code> on the target must return 200 with the same record and the same file checksum as the source, read from the target's own database.
-    </li>
+    <li><strong>Back up.</strong> <code>wpb-backup</code> dumps the database without <code>CREATE DATABASE</code> (so it can land in a differently named one), tars <code>uploads/</code>, writes <code>SHA256SUMS</code> and keeps the newest N sets.</li>
+    <li><strong>Verify before touching anything.</strong> <code>wpb-restore</code> checks every checksum, then the archive: only regular files and directories, only under <code>uploads/</code>, no <code>..</code>.</li>
+    <li><strong>Snapshot the target.</strong> Its current database and uploads go to <code>pre-restore-&lt;stamp&gt;/</code>, so a wrong restore can be undone.</li>
+    <li><strong>Import and swap.</strong> The dump goes into the target's own database; uploads are extracted to a staging directory, re-owned by the target's user, then swapped in.</li>
   </ol>
+  <p>Archives built to look valid are the real test. Each of these carried correct checksums, so only the archive checks could stop them:</p>
+  <!--slot:refusals-->
+  <!--slot:restore-json-->
+  <!--slot:restore-checks-->
 </section>
 
-<section id="evidence" aria-labelledby="h-evidence">
-  <h2 id="h-evidence">Evidence from CI</h2>
-  <p class="note">This ran on a <strong>GitHub-hosted runner VM</strong> (the <code>ubuntu-24.04</code> image), with Ansible using <code>connection: local</code> against the same machine. It did not run on a VPS. Both sites, both databases and both pools lived on that one runner, on loopback ports 10601 and 10602. The excerpt below is unedited except that blank lines were removed. Passwords were generated per run and never printed.</p>
-  <!--EV-START-->
-<dl class="evidence-meta">
-  <dt>CI run</dt><dd><a href="https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/48337048130">runs/48337048130</a></dd>
-  <dt>Commit</dt><dd><code>0d5f24da50e5</code></dd>
-  <dt>Machine</dt><dd>GitHub-hosted runner VM, ubuntu-24.04 image</dd>
-  <dt>Full text</dt><dd><a href="evidence/ci-evidence.txt">ci-evidence.txt</a></dd>
-</dl>
-<p class="label">Highlighted: second-run recaps with <code>changed=0</code> and the restore check. Green: passed checks.</p>
-<pre class="log" tabindex="0" aria-label="CI evidence excerpt"><code>wordpress-vps-blueprint VM test
-where: GitHub-hosted runner VM (ubuntu-24.04), Ansible connection: local
-os: Ubuntu 24.04.5 LTS / kernel 7.0.0-1018-aws
-runner image: ubuntu24 20261129.29.1
-fixture sha256 (from repo): 0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18
-seed value (from inventory): synthetic-seed-record-v1
-== 1. Provision primary site (run 1)
-      recap: primary : ok=42 changed=29 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
-      versions: nginx 1.24.0 (Ubuntu) | PHP 8.3.6 | MariaDB 10.11.14-MariaDB
-<span class="pass">PASS  primary provisioned</span>
-== 2. Provision primary site (run 2, idempotence)
-<span class="hl">      recap: primary : ok=36 changed=0 unreachable=0 failed=0 skipped=1 rescued=0 ignored=0</span>
-<span class="pass">PASS  second run changed=0</span>
-== 3. Primary health over HTTP
-{&quot;status&quot;:&quot;ok&quot;,&quot;site&quot;:&quot;blog&quot;,&quot;db&quot;:&quot;blog&quot;,&quot;record&quot;:&quot;synthetic-seed-record-v1&quot;,&quot;sha256&quot;:&quot;0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18&quot;,&quot;permissions&quot;:{&quot;code_writable&quot;:false,&quot;uploads_writable&quot;:true,&quot;cache_writable&quot;:true}}
-<span class="pass">PASS  HTTP 200, seeded record and fixture checksum match</span>
-== 4. Permission model (primary)
-<span class="pass">PASS  site user cannot write code (public/, health.php)</span>
-<span class="pass">PASS  site user can write uploads/ and cache/</span>
-<span class="pass">PASS  no path under /srv/www is owned by www-data</span>
-      non-root-owned paths: public/wp-content/cache public/wp-content/uploads public/wp-content/uploads/fixture public/wp-content/uploads/fixture/seed.txt tmp
-      pool user: blog root
-<span class="pass">PASS  PHP file dropped in uploads is refused (HTTP 403)</span>
-== 5. Back up primary (DB dump + uploads tarball + SHA256SUMS)
-      fetched set: backups/primary/20261209T153236Z
-      b24d97e05422a6a1c548ce574a4d6d307eaf62da822f91092e40214b5edc7da4  db.sql.gz
-      7998d396dc5e63a270777a12bab0243e9264283c905efa23b98d44d8bee66715  uploads.tar.gz
-      a95359585b9b8ed101c057eff2ba8316ab39e1bfe3d4b801b4d9211978d2e0a2  manifest.txt
-      uploads.tar.gz members: uploads/ uploads/fixture/ uploads/fixture/seed.txt
-<span class="pass">PASS  backup fetched to controller and checksums verify</span>
-== 6. Provision isolated restore target (second user, pool, DB, port 10602)
-      recap: restore_target : ok=37 changed=15 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0
-<span class="hl">      recap: restore_target : ok=33 changed=0 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0</span>
-<span class="pass">PASS  restore target provisioned, second run changed=0</span>
-      before restore: HTTP 503 {&quot;status&quot;:&quot;degraded&quot;,&quot;db&quot;:{&quot;status&quot;:&quot;error&quot;,&quot;code&quot;:1146},&quot;fixture&quot;:&quot;missing&quot;}
-<span class="pass">PASS  empty target reports degraded (HTTP 503) before restore</span>
-== 7. Isolation between the two sites
-<span class="pass">PASS  site users cannot read each other&#x27;s trees</span>
-<span class="pass">PASS  restore DB user is denied on the primary database</span>
-== 8. Tampered backup is refused
-      wpb-restore: checksum verification failed; nothing restored
-<span class="pass">PASS  tampered set rejected, target unchanged</span>
-== 9. Restore the fixture into the isolated target
-<span class="hl">      restored blog backup created 20261209T153236Z into blogrestore</span>
-<span class="hl">{&quot;status&quot;:&quot;ok&quot;,&quot;site&quot;:&quot;blogrestore&quot;,&quot;db&quot;:&quot;blogrestore&quot;,&quot;record&quot;:&quot;synthetic-seed-record-v1&quot;,&quot;sha256&quot;:&quot;0c39ea4b78cb3b4660f49907623ecc50c2571958c5bba50fc2e837e236083c18&quot;,&quot;permissions&quot;:{&quot;code_writable&quot;:false,&quot;uploads_writable&quot;:true,&quot;cache_writable&quot;:true}}</span>
-<span class="pass">PASS  seeded record and fixture checksum survived, served from its own DB (blogrestore)</span>
-== 10. After restore
-<span class="pass">PASS  primary still healthy (HTTP 200)</span>
-<span class="hl">      recap: restore_target : ok=33 changed=0 unreachable=0 failed=0 skipped=4 rescued=0 ignored=0</span>
-<span class="pass">PASS  re-provisioning the restored target reports changed=0 (restore left no config drift)</span>
-RESULT: 16 checks passed</code></pre>
-<!--EV-END-->
+<section id="checks" aria-labelledby="h-checks">
+  <h2 id="h-checks">Every check</h2>
+  <p>In run order, with the detail each check recorded. The raw files are listed after the checks.</p>
+  <!--slot:all-checks-->
+  <h3 id="h-files">Evidence files</h3>
+  <!--slot:files-->
+  <!--slot:versions-->
 </section>
 
 <section id="limits" aria-labelledby="h-limits">
-  <h2 id="h-limits">Known limits</h2>
+  <h2 id="h-limits">Limits</h2>
   <ul>
-    <li>The site is a health-check page, not WordPress itself. The ownership model is built for WordPress, but installing core, plugins and updates is out of scope.</li>
-    <li>No TLS. Add certbot or a TLS-terminating proxy before real traffic.</li>
-    <li>nginx joins every site group so it can serve static files. nginx can therefore read every site's code, though no PHP pool can.</li>
-    <li>Tested on one disposable runner VM. Behaviour on a fresh cloud VPS, over SSH, has not been run here.</li>
-    <li>Backups stay on the host and the controller. Off-site copies, retention and encryption at rest are up to you.</li>
-    <li>A restore replaces the tables in the dump. Extra tables already in the target are left alone.</li>
+    <li>The sites serve a health-check page, not WordPress core. The ownership model, cache rules and fail2ban filters are built for WordPress; installing core and plugins is not part of this repo.</li>
+    <li>Tested on a GitHub-hosted runner VM over <code>connection: local</code> and in a Molecule container. Not tested over SSH against a fresh cloud VPS.</li>
+    <li>In CI the fail2ban ban is proven at the jail; the UFW rule the <code>ufw</code> ban action should add was not visible within 20 seconds, so that step is recorded, not asserted.</li>
+    <li>The live fail2ban ban uses log lines appended to a real access log, because requests from the runner itself come from an ignored address.</li>
+    <li>nginx joins every site group to serve static files, so nginx can read every site's code; no PHP pool can.</li>
+    <li>Redis key isolation is per prefix in one instance. <code>SCAN</code> stays allowed so the object-cache plugin's selective flush works, which means a site can list other sites' key names (not values). Use one Redis instance per site if key names are sensitive.</li>
+    <li><code>worker_mb</code> is an input. The plan is only as good as the measured per-worker memory.</li>
+    <li>Removing a site from the list does not remove its user, pool or database.</li>
+    <li>Backups stay on the host and the controller: no off-site copy and no encryption at rest.</li>
   </ul>
 </section>
 
 </main>
+</div>
 
 <footer>
-  <div class="wrap">
-    <p>MIT licensed. Every IP, host name and record here is a synthetic placeholder: RFC 5737 addresses, <code>example.test</code> names, generated passwords. Fonts: Source Serif 4 and IBM Plex, under the SIL Open Font License.</p>
-  </div>
+  <p>MIT licensed. Every address, host name and record here is a synthetic placeholder: RFC 5737 addresses, <code>example.test</code> names, generated passwords. Fonts: Source Serif 4 and IBM Plex, under the SIL Open Font License.</p>
 </footer>
 </body>
 </html>
