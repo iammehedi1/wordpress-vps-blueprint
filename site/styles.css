@@ -40,7 +40,7 @@
   --focus: #8a4b00;
   /* Segmented RAM bar: dataviz reference categorical slots 1-6 in fixed order, validated on --paper
      (worst adjacent CVD dE 11.8); four sit below 3:1, so the bar ships a legend and a table view. */
-  --seg-os: #257de0;
+  --seg-os: #1f6fd1; /* white label needs 4.5:1; was #257de0 at 4.1:1 */
   --seg-innodb: #f47230;
   --seg-mariadb: #00b894;
   --seg-redis: #f2a600;
