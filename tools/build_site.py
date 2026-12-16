@@ -89,19 +89,38 @@ def pre(text, label):
     return f'<pre tabindex="0" aria-label="{esc(label)}"><code>{esc(text.rstrip())}</code></pre>'
 
 
+def load_json(path):
+    try:
+        return json.loads(path.read_text(errors="replace"))
+    except json.JSONDecodeError as exc:
+        sys.exit(f"build_site: {path.name} is not valid JSON: {exc}")
+
+
 def molecule_summary(log, junit):
+    log = log.replace("\r\n", "\n")
     recaps = re.findall(r"^wpb-molecule\s+:\s+(ok=\d+\s+changed=\d+.*)$", log, re.M)
     if len(recaps) < 2:
         sys.exit("build_site: molecule.log lacks the converge and idempotence recaps")
+    for line in recaps[:2]:
+        for key in ("failed", "unreachable"):
+            values = re.findall(r"(?:^|\s)%s=(\d+)(?=\s|$)" % key, line)
+            if not values or any(v != "0" for v in values):
+                sys.exit("build_site: molecule recap reports failed or unreachable tasks")
     actions = re.findall(r"^default > (\w+): Executed: (\w+)", log, re.M)
     if not ("idempotence", "Successful") in actions or not ("verify", "Successful") in actions:
         sys.exit("build_site: molecule idempotence/verify did not succeed")
-    suite = ET.fromstring(junit)
+    try:
+        suite = ET.fromstring(junit)
+    except ET.ParseError as exc:
+        sys.exit(f"build_site: junit.xml is not valid XML: {exc}")
     suites = [suite] if suite.tag == "testsuite" else list(suite)
     tests = sum(int(s.get("tests", 0)) for s in suites)
     bad = sum(int(s.get("failures", 0)) + int(s.get("errors", 0)) for s in suites)
-    if bad:
-        sys.exit(f"build_site: testinfra reported {bad} failures")
+    skipped = sum(int(s.get("skipped", 0)) for s in suites)
+    if bad or skipped:
+        sys.exit(f"build_site: testinfra reported {bad} failures/errors and {skipped} skipped")
+    if tests == 0:
+        sys.exit("build_site: junit.xml reports no tests")
     cases = []
     for s in suites:
         for c in s.iter("testcase"):
@@ -115,6 +134,13 @@ def recap_parts(line):
 
 
 def build(args):
+    try:
+        _build(args)
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        sys.exit(f"build_site: malformed artifact: {exc}")
+
+
+def _build(args):
     art = pathlib.Path(args.artifacts)
     vm, mol = art / "vm-test-evidence", art / "molecule-evidence"
     for f, _ in VM_FILES:
@@ -124,11 +150,12 @@ def build(args):
         if not (mol / f).is_file():
             sys.exit(f"build_site: missing {mol / f}")
 
-    results = json.loads((vm / "results.json").read_text())
+    results = load_json(vm / "results.json")
     if results["result"] != "pass":
         sys.exit("build_site: the VM test did not pass; refusing to publish its evidence")
-    plan = json.loads((vm / "capacity-plan.json").read_text())
-    molecule = molecule_summary((mol / "molecule.log").read_text(), (mol / "junit.xml").read_text())
+    plan = load_json(vm / "capacity-plan.json")
+    molecule = molecule_summary((mol / "molecule.log").read_text(errors="replace"),
+                                (mol / "junit.xml").read_text(errors="replace"))
 
     out = pathlib.Path(args.out)
     if out.exists():
@@ -146,7 +173,9 @@ def build(args):
             published.append((f"evidence/{sub}/{name}", desc, len(text.encode())))
     meta = {"run_url": args.run_url, "commit": args.sha, "generated_utc": results.get("generated_utc"),
             "vm_checks_passed": results["passed"], "molecule_tests": molecule["tests"]}
-    (ev / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+    meta_text = json.dumps(meta, indent=2) + "\n"
+    check_clean("meta.json", meta_text)
+    (ev / "meta.json").write_text(meta_text)
 
     checks = results["checks"]
     sha = args.sha
@@ -157,8 +186,8 @@ def build(args):
     slots["run"] = f"""<dl class="record">
   <div><dt>Commit</dt><dd><a href="{REPO}/commit/{esc(sha)}"><code>{esc(sha[:12])}</code></a></dd></div>
   <div><dt>CI run</dt><dd><a href="{esc(args.run_url)}">{esc(run_id)}</a>, {esc((results.get('generated_utc') or '')[:10])}</dd></div>
-  <div><dt>Runner VM</dt><dd>{results['passed']} checks passed on {esc(results['os'])}, image {esc(results['runner_image'].strip())}</dd></div>
-  <div><dt>Container</dt><dd>Molecule converge, idempotence and {molecule['tests']} testinfra tests on a clean Ubuntu 24.04 image</dd></div>
+  <div><dt>Runner VM</dt><dd>{esc(results['passed'])} checks passed on {esc(results['os'])}, image {esc(str(results.get('runner_image') or '').strip())}</dd></div>
+  <div><dt>Container</dt><dd>Molecule converge, idempotence and {esc(molecule['tests'])} testinfra tests on a clean Ubuntu 24.04 image</dd></div>
 </dl>"""
 
     sections = []
@@ -168,15 +197,15 @@ def build(args):
         sections[-1][1] += 1
     slots["sections"] = table(
         ["Runner VM test section", "Checks passed"],
-        [[f'<a href="#check-{i}">{esc(s)}</a>', str(n)] for i, (s, n) in enumerate(sections)],
+        [[f'<a href="#check-{i}">{esc(s)}</a>', esc(n)] for i, (s, n) in enumerate(sections)],
         caption="tests/vm-test.sh, in run order", num_cols=(1,))
 
     rows = []
     for r in results["recaps"]:
-        rows.append([esc(r["label"]), "runner VM", str(r["ok"]), f'<strong>{r["changed"]}</strong>', str(r["failed"])])
+        rows.append([esc(r["label"]), "runner VM", esc(r["ok"]), f'<strong>{esc(r["changed"])}</strong>', esc(r["failed"])])
     for label, line in (("molecule converge", molecule["converge"]), ("molecule idempotence", molecule["idempotence"])):
         ok, ch, fl = recap_parts(line)
-        rows.append([label, "container", str(ok), f"<strong>{ch}</strong>", str(fl)])
+        rows.append([label, "container", esc(ok), f"<strong>{esc(ch)}</strong>", esc(fl)])
     slots["recaps"] = table(["Run", "Where", "ok", "changed", "failed"], rows,
                             caption="Ansible PLAY RECAP lines, copied from the logs", num_cols=(2, 3, 4))
 
@@ -187,13 +216,13 @@ def build(args):
     m, php = plan, plan["php"]
     slots["plan-ci"] = table(
         ["Pool", "Weight", "Worker MB", "Share MB", "pm", "max_children", "Limited by"],
-        [[f"<code>{esc(p['name'])}</code>", str(p["weight"]), str(p["worker_mb"]), str(p["share_mb"]), esc(p["pm"]),
-          f"<strong>{p['max_children']}</strong>", esc(p["limited_by"].replace("_", " "))] for p in php["pools"]],
+        [[f"<code>{esc(p['name'])}</code>", esc(p["weight"]), esc(p["worker_mb"]), esc(p["share_mb"]), esc(p["pm"]),
+          f"<strong>{esc(p['max_children'])}</strong>", esc(p["limited_by"].replace("_", " "))] for p in php["pools"]],
         caption=f"Plan recorded on the CI host: {m['memory_mb']} MB pinned, PHP-FPM budget {php['budget_mb']} MB, "
                 f"InnoDB {m['mariadb']['buffer_pool_mb']} MB, max_connections {m['mariadb']['max_connections']}, "
                 f"headroom {m['headroom_mb']} MB",
         num_cols=(1, 2, 3, 5))
-    slots["plan-json"] = '<script type="application/json" id="ci-plan">' + json.dumps(plan).replace("</", "<\\/") + "</script>"
+    slots["plan-json"] = '<script type="application/json" id="ci-plan">' + json.dumps(plan).replace("<", "\\u003c") + "</script>"
 
     rows = []
     for c in results["cache_matrix"]:
@@ -231,10 +260,10 @@ def build(args):
     slots["tls-checks"] = check_list(by_section("nginx"))
     slots["isolation-checks"] = check_list(by_section("Isolation"))
     slots["restore-checks"] = check_list(by_section("Restore drill"))
-    refusals = [ln.strip() for ln in evidence_txt.splitlines() if re.match(r"\s+(outside|dotdot|symlink): refused", ln)]
+    refusals = [ln.strip() for ln in evidence_txt.splitlines() if re.match(r"\s+(outside|dotdot|symlink|empty): refused", ln)]
     slots["refusals"] = pre("\n".join(refusals), "Hostile archive refusals")
-    before = json.loads((vm / "restore-before.json").read_text()) if (vm / "restore-before.json").exists() else {}
-    after = json.loads((vm / "restore-after.json").read_text()) if (vm / "restore-after.json").exists() else {}
+    before = load_json(vm / "restore-before.json") if (vm / "restore-before.json").exists() else {}
+    after = load_json(vm / "restore-after.json") if (vm / "restore-after.json").exists() else {}
     slots["restore-json"] = (
         '<div class="pair"><figure><figcaption><span class="st st-bypass">503</span> blogrestore before the restore</figcaption>'
         + pre(json.dumps({k: before.get(k) for k in ("status", "db", "fixture")}, indent=2), "Health before restore")
@@ -252,9 +281,9 @@ def build(args):
     slots["all-checks"] = "\n".join(blocks)
 
     slots["files"] = table(["File", "What it is", "Size"],
-                           [[f'<a href="{esc(p)}">{esc(p.split("/", 1)[1])}</a>', esc(d), f"{s / 1024:.1f} KB"] for p, d, s in published],
+                           [[f'<a href="{esc(p)}">{esc(p.split("/", 1)[1])}</a>', esc(d), esc(f"{s / 1024:.1f} KB")] for p, d, s in published],
                            caption="Published from the CI artifacts, runner paths replaced by <repo>", num_cols=(2,))
-    slots["totals"] = f"{results['passed']} runner-VM checks and {molecule['tests']} container tests"
+    slots["totals"] = f"{esc(results['passed'])} runner-VM checks and {esc(molecule['tests'])} container tests"
 
     page = (out / "index.html").read_text()
     for key, value in slots.items():
@@ -265,6 +294,7 @@ def build(args):
     left = re.findall(r"<!--slot:[\w-]+-->", page)
     if left:
         sys.exit(f"build_site: unfilled slots {left}")
+    check_clean("index.html", page)
     (out / "index.html").write_text(page)
     print(f"build_site: {out} built from run {run_id} ({results['passed']} VM checks, {molecule['tests']} testinfra tests)")
 

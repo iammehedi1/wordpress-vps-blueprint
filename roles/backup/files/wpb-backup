@@ -24,6 +24,12 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 out=$WPB_BACKUP_ROOT/$site/$stamp
 mkdir -p "$WPB_BACKUP_ROOT/$site"
 mkdir "$out" || die "backup dir already exists: $out"
+# A failed run must not leave a partial directory that retention would count as a set.
+cleanup_partial() {
+  local rc=$?
+  if [[ $rc -ne 0 ]]; then rm -rf -- "$out"; fi
+}
+trap cleanup_partial EXIT
 
 # No --databases flag: the dump carries no CREATE DATABASE/USE, so it can restore into a differently named DB.
 mysqldump --single-transaction --quick --routines --triggers "$WPB_DB_NAME" | gzip -n > "$out/db.sql.gz"
@@ -37,6 +43,7 @@ scope=database,wp-content/uploads
 MANIFEST
 
 (cd "$out" && sha256sum db.sql.gz uploads.tar.gz manifest.txt > SHA256SUMS)
+trap - EXIT
 
 # Retention: only directories named like a stamp; sorted names are chronological.
 mapfile -t sets < <(find "$WPB_BACKUP_ROOT/$site" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \

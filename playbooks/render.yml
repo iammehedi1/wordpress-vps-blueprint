@@ -1,5 +1,5 @@
 ---
-# Renders every config the blueprint would install, on the controller only (no SSH, no changes on hosts).
+# Renders the generated host and per-site config templates on the controller only (no SSH, no changes on hosts).
 # Review a change before applying it:
 #   ansible-playbook playbooks/render.yml --ask-vault-pass -e wpb_memory_mb=4096
 # (no facts are gathered, so pass the host's RAM unless the inventory pins it)

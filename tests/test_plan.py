@@ -30,7 +30,7 @@ def test_golden_cases(case):
 
 
 def test_worked_example_by_hand():
-    # Same numbers as docs/capacity.md: 4096 MB, weights 1/3/1/1.
+    # Same numbers as tests/capacity/cases.json (ci-4gb-four-sites): 4096 MB, weights 1/3/1/1.
     plan = capacity_plan(CASES[0]["sites"], 4096)
     assert plan["reserved_os_mb"] == 512            # max(512, 409)
     assert plan["mariadb"]["buffer_pool_mb"] == 1024  # 25% of 4096, already a 128 MB multiple
@@ -99,7 +99,78 @@ def test_normalize_fills_defaults():
     ([site(min_children=4, max_children_cap=2)], "max_children_cap"),
     ([site(php_memory_limit_mb=1024, worker_mb=64)], "more than 4x"),
     ([site(db_name="blog-db")], "db_name"),
+    ([site(name="root")], "reserved"),
+    ([site(name="default")], "reserved"),
+    ([site(user="root")], "reserved"),
+    ([site(user="www-data")], "reserved"),
+    ([site(user="Blog")], "becomes a Linux user"),
+    ([site(), site("shop", server_name="shop.example.test", db_user="shop", user="blog", redis_password=SECRET + "r2")], "shared by two sites"),
+    ([site(), site("shop", server_name="shop.example.test", db_user="shop", db_name="blog", redis_password=SECRET + "r2")], "shared by two sites"),
+    ([site(db_name="mysql")], "reserved database"),
+    ([site(db_user="root")], "reserved"),
+    ([site(redis_prefix="*")], "redis_prefix"),
+    ([site(redis_prefix="blog")], "redis_prefix"),
+    ([site(redis_prefix="blog\n")], "redis_prefix"),
+    ([site(redis_prefix="blog: ~*\nuser evil on nopass ~* +@all")], "redis_prefix"),
+    ([site(redis_prefix="shared:"), site("shop", server_name="shop.example.test", db_user="shop", redis_prefix="shared:", redis_password=SECRET + "r2")], "overlaps"),
+    ([site(redis_prefix="blog:"), site("shop", server_name="shop.example.test", db_user="shop", redis_prefix="blog:extra:", redis_password=SECRET + "r2")], "overlaps"),
+    ([site(name="blog\n")], "becomes a Linux user"),
+    ([site(server_name="blog.example.test\n")], "lowercase DNS name"),
+    ([site(server_name="blog.example-")], "lowercase DNS name"),
+    ([site(db_name="blog\n")], "db_name"),
+    ([site(db_user="blog\n")], "db_user"),
+    ([site(db_password=SECRET + "db\n")], "db_password"),
+    ([site(redis_password=SECRET + "rd\n")], "redis_password"),
+    ([site(cache="false")], "true or false"),
+    ([site(tls=1)], "true or false"),
+    ([site(seed="yes")], "true or false"),
+    ([site(request_terminate_timeout_s=0)], "request_terminate_timeout_s"),
+    ([site(request_terminate_timeout_s="60")], "request_terminate_timeout_s"),
+    ([site(slowlog_timeout_s=-1)], "slowlog_timeout_s"),
 ])
 def test_normalize_rejects(sites, msg):
     with pytest.raises(AnsibleFilterError, match=msg):
         normalize_sites(sites)
+
+
+def test_normalize_accepts_safe_overrides():
+    (s,) = normalize_sites([site(
+        user="blog2", db_name="blog_db", db_user="blog_db", redis_prefix="blog:wp:",
+        cache=False, tls=True, seed=False, request_terminate_timeout_s=30, slowlog_timeout_s=0,
+    )])
+    assert (s["user"], s["db_name"], s["db_user"], s["redis_prefix"]) == ("blog2", "blog_db", "blog_db", "blog:wp:")
+    assert s["cache"] is False and s["tls"] is True and s["seed"] is False
+
+
+def test_normalize_rejects_unsafe_user_boundaries():
+    for user in ("blog-", "blog_", "b-2-"):
+        with pytest.raises(AnsibleFilterError, match="becomes a Linux user"):
+            normalize_sites([site(user=user)])
+
+
+@pytest.mark.parametrize("sites", [[], None, "blog"])
+def test_capacity_plan_requires_sites(sites):
+    with pytest.raises(AnsibleFilterError, match="sites must be a non-empty list"):
+        capacity_plan(sites, 4096)
+
+
+def test_capacity_plan_rejects_malformed_site_input():
+    good = {"name": "blog", "weight": 1, "worker_mb": 64, "pm": "ondemand", "min_children": 2, "max_children_cap": 64}
+    bad_cases = [
+        [None],
+        [{}],
+        [{**good, "weight": 0}],
+        [{**good, "weight": "1"}],
+        [{**good, "worker_mb": True}],
+        [{**good, "pm": "adaptive"}],
+        [{**good, "min_children": 4, "max_children_cap": 2}],
+    ]
+    for sites in bad_cases:
+        with pytest.raises(AnsibleFilterError, match="^wpb: "):
+            capacity_plan(sites, 4096)
+    for knobs in ({"opcache_mb": "128"}, {"opcache_mb": True}):
+        with pytest.raises(AnsibleFilterError, match="knob opcache_mb"):
+            capacity_plan([good], 4096, knobs)
+    for knobs in ("opcache_mb=128", ["opcache_mb", 128], 128):
+        with pytest.raises(AnsibleFilterError, match="knobs must be a mapping"):
+            capacity_plan([good], 4096, knobs)

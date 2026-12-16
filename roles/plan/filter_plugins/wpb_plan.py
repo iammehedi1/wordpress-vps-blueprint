@@ -13,10 +13,21 @@ except ImportError:  # pragma: no cover - lets the module be imported without An
     AnsibleFilterError = ValueError
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9]{2,15}$")
+USER_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}[a-z0-9]$")
 DB_RE = re.compile(r"^[a-z][a-z0-9_]{2,31}$")
+DB_USER_RE = DB_RE
+REDIS_PREFIX_RE = re.compile(r"^[a-z][a-z0-9_:-]*:$")
 SECRET_RE = re.compile(r"^[A-Za-z0-9]{16,}$")
-HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
+HOST_RE = re.compile(r"^(?=.{1,253}\Z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 PM_MODES = ("ondemand", "dynamic", "static")
+RESERVED_NAMES = frozenset({
+    "root", "daemon", "bin", "sys", "sync", "games", "man", "mail", "news", "uucp",
+    "proxy", "backup", "list", "irc", "nobody", "www-data", "systemd-network",
+    "systemd-resolve", "systemd-timesync", "messagebus", "syslog", "ufw", "mysql",
+    "redis", "sshd", "pollinate", "landscape", "default", "ubuntu", "deploy", "admin",
+})
+RESERVED_DB_NAMES = frozenset({"mysql", "information_schema", "performance_schema", "sys"})
+RESERVED_DB_USERS = frozenset({"root", "mysql", "mariadb"})
 
 SITE_DEFAULTS = {
     "weight": 1,
@@ -59,21 +70,30 @@ def _int(site, key, lo, hi):
     return value
 
 
+def _bool(site, key):
+    value = site[key]
+    if not isinstance(value, bool):
+        _fail("site %s: %s must be true or false, got %r" % (site.get("name"), key, value))
+    return value
+
+
 def normalize_sites(sites, defaults=None):
     """Fill per-site defaults and reject anything that would break isolation or the plan."""
     if not isinstance(sites, list) or not sites:
         _fail("wp_sites must be a non-empty list")
     base = dict(SITE_DEFAULTS)
     base.update(defaults or {})
-    out, names, hosts, db_users = [], set(), set(), set()
+    out, names, users, hosts, db_names, db_users, prefixes = [], set(), set(), set(), set(), set(), []
     for raw in sites:
         if not isinstance(raw, dict) or "name" not in raw:
             _fail("every wp_sites item needs a name")
         site = dict(base)
         site.update(raw)
         name = site["name"]
-        if not isinstance(name, str) or not NAME_RE.match(name):
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             _fail("site name %r must match %s (it becomes a Linux user)" % (name, NAME_RE.pattern))
+        if name in RESERVED_NAMES:
+            _fail("site name %r is reserved (it becomes a Linux user and Redis user)" % name)
         if name in names:
             _fail("duplicate site name %s" % name)
         names.add(name)
@@ -81,21 +101,45 @@ def normalize_sites(sites, defaults=None):
         site.setdefault("db_name", name)
         site.setdefault("db_user", name)
         site.setdefault("redis_prefix", name + ":")
-        for key in ("db_name", "db_user"):
-            if not DB_RE.match(str(site[key])):
-                _fail("site %s: %s %r must match %s" % (name, key, site[key], DB_RE.pattern))
+        user = site["user"]
+        if not isinstance(user, str) or not USER_RE.fullmatch(user):
+            _fail("site %s: user %r must match %s (it becomes a Linux user)" % (name, user, USER_RE.pattern))
+        if user in RESERVED_NAMES:
+            _fail("site %s: user %r is reserved" % (name, user))
+        if user in users:
+            _fail("user %s is shared by two sites" % user)
+        users.add(user)
+        for key, regex in (("db_name", DB_RE), ("db_user", DB_USER_RE)):
+            value = site[key]
+            if not isinstance(value, str) or not regex.fullmatch(value):
+                _fail("site %s: %s %r must match %s" % (name, key, value, regex.pattern))
+        if site["db_name"] in RESERVED_DB_NAMES:
+            _fail("site %s: db_name %r is a reserved database" % (name, site["db_name"]))
+        if site["db_name"] in db_names:
+            _fail("db_name %s is shared by two sites" % site["db_name"])
+        db_names.add(site["db_name"])
+        if site["db_user"] in RESERVED_DB_USERS:
+            _fail("site %s: db_user %r is reserved" % (name, site["db_user"]))
+        if site["db_user"] in db_users:
+            _fail("db_user %s is shared by two sites" % site["db_user"])
+        db_users.add(site["db_user"])
+        prefix = site["redis_prefix"]
+        if not isinstance(prefix, str) or not REDIS_PREFIX_RE.fullmatch(prefix):
+            _fail("site %s: redis_prefix %r must match %s (letters/digits/_/-/: ending in ':')"
+                  % (name, prefix, REDIS_PREFIX_RE.pattern))
+        for other in prefixes:
+            if prefix.startswith(other) or other.startswith(prefix):
+                _fail("redis_prefix %r overlaps %r; one site could read another's keys" % (prefix, other))
+        prefixes.append(prefix)
         server = site.get("server_name")
-        if not isinstance(server, str) or not HOST_RE.match(server):
+        if not isinstance(server, str) or not HOST_RE.fullmatch(server):
             _fail("site %s: server_name %r is not a lowercase DNS name" % (name, server))
         if server in hosts:
             _fail("server_name %s is used by two sites" % server)
         hosts.add(server)
         for key in ("db_password", "redis_password"):
-            if not isinstance(site.get(key), str) or not SECRET_RE.match(site[key]) or site[key].startswith("CHANGE"):
+            if not isinstance(site.get(key), str) or not SECRET_RE.fullmatch(site[key]) or site[key].startswith("CHANGE"):
                 _fail("site %s: %s must be 16+ letters/digits from vault or a lookup" % (name, key))
-        if site["db_user"] in db_users:
-            _fail("db_user %s is shared by two sites" % site["db_user"])
-        db_users.add(site["db_user"])
         if site["pm"] not in PM_MODES:
             _fail("site %s: pm must be one of %s" % (name, ", ".join(PM_MODES)))
         _int(site, "weight", 1, 100)
@@ -103,6 +147,10 @@ def normalize_sites(sites, defaults=None):
         _int(site, "min_children", 1, 64)
         _int(site, "max_children_cap", site["min_children"], 1024)
         _int(site, "php_memory_limit_mb", 32, 4096)
+        _int(site, "request_terminate_timeout_s", 1, 3600)
+        _int(site, "slowlog_timeout_s", 0, 3600)
+        for key in ("cache", "tls", "seed"):
+            _bool(site, key)
         if site["php_memory_limit_mb"] > site["worker_mb"] * 4:
             _fail("site %s: php_memory_limit_mb %d is more than 4x worker_mb %d; size worker_mb to the real RSS"
                   % (name, site["php_memory_limit_mb"], site["worker_mb"]))
@@ -132,10 +180,31 @@ def capacity_plan(sites, memory_mb, knobs=None):
     max_children = clamp(floor(budget * weight / total_weight / worker_mb), min_children, max_children_cap)
     Fails (instead of overcommitting) when the minimum pools do not fit.
     """
+    if knobs is not None and not isinstance(knobs, dict):
+        _fail("knobs must be a mapping")
     k = dict(PLAN_DEFAULTS)
     k.update(knobs or {})
+    if not isinstance(sites, list) or not sites:
+        _fail("sites must be a non-empty list")
+    for key in PLAN_DEFAULTS:
+        if key in k and (isinstance(k[key], bool) or not isinstance(k[key], int)):
+            _fail("knob %s must be an integer, got %r" % (key, k[key]))
     if isinstance(memory_mb, bool) or not isinstance(memory_mb, int) or memory_mb < 512:
         _fail("memory_mb must be an integer >= 512, got %r" % (memory_mb,))
+    for s in sites:
+        if not isinstance(s, dict):
+            _fail("every site must be a mapping")
+        for key in ("name", "weight", "worker_mb", "pm", "min_children", "max_children_cap"):
+            if key not in s:
+                _fail("site %r: missing %s" % (s.get("name"), key))
+        if not isinstance(s["name"], str) or not s["name"]:
+            _fail("site %r: name must be a non-empty string" % (s["name"],))
+        if s["pm"] not in PM_MODES:
+            _fail("site %s: pm must be one of %s" % (s["name"], ", ".join(PM_MODES)))
+        _int(s, "weight", 1, 100)
+        _int(s, "worker_mb", 16, 2048)
+        _int(s, "min_children", 1, 64)
+        _int(s, "max_children_cap", s["min_children"], 1024)
     m = memory_mb
     reserved = max(k["reserved_os_min_mb"], m * k["reserved_os_pct"] // 100)
     pool = _clamp(m * k["mariadb_buffer_pool_pct"] // 100, k["mariadb_buffer_pool_min_mb"], k["mariadb_buffer_pool_max_mb"])

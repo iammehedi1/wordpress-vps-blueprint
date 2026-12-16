@@ -23,3 +23,39 @@ test('pm spares satisfy php-fpm checks for 1..1024', () => {
     assert.ok(s.start_servers <= s.max_spare_servers && s.max_spare_servers <= n, `n=${n}`);
   }
 });
+
+test('an empty site list is rejected', () => {
+  for (const sites of [[], null, 'blog']) {
+    assert.throws(
+      () => capacityPlan(sites, 4096),
+      (e) => e instanceof PlanError && e.message === 'sites must be a non-empty list',
+    );
+  }
+});
+
+test('malformed site and knob input is rejected', () => {
+  const good = { name: 'blog', weight: 1, worker_mb: 64, pm: 'ondemand', min_children: 2, max_children_cap: 64 };
+  for (const sites of [
+    [null],
+    [{}],
+    [{ ...good, weight: 0 }],
+    [{ ...good, weight: '1' }],
+    [{ ...good, worker_mb: true }],
+    [{ ...good, pm: 'adaptive' }],
+    [{ ...good, min_children: 4, max_children_cap: 2 }],
+  ]) {
+    assert.throws(() => capacityPlan(sites, 4096), (e) => e instanceof PlanError);
+  }
+  for (const knobs of [{ opcache_mb: '128' }, { opcache_mb: true }]) {
+    assert.throws(
+      () => capacityPlan([good], 4096, knobs),
+      (e) => e instanceof PlanError && e.message.startsWith('knob opcache_mb'),
+    );
+  }
+  for (const knobs of ['opcache_mb=128', ['opcache_mb', 128], 128]) {
+    assert.throws(
+      () => capacityPlan([good], 4096, knobs),
+      (e) => e instanceof PlanError && e.message === 'knobs must be a mapping',
+    );
+  }
+});

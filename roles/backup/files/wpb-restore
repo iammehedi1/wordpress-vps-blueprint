@@ -29,6 +29,7 @@ gzip -t "$src/db.sql.gz" || die "db.sql.gz is not valid gzip"
 
 # Only regular files and directories under uploads/, no absolute paths, no "..".
 members=$(tar -tzf "$src/uploads.tar.gz") || die "cannot read uploads.tar.gz"
+[[ -n $members ]] || die "archive is empty"
 # No "grep -q" at the end of a pipe: under pipefail an early exit can SIGPIPE the writer and turn a match into a pass.
 outside=$(grep -Ev '^uploads(/|$)' <<<"$members" || true)
 [[ -z $outside ]] || die "archive has members outside uploads/"

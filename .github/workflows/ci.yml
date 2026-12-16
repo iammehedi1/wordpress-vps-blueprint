@@ -50,8 +50,8 @@ jobs:
         run: shellcheck roles/backup/files/wpb-backup roles/backup/files/wpb-restore tests/*.sh
       - name: PHP lint
         run: for f in roles/sites/files/*.php; do php -l "$f"; done
-      - name: Capacity plan unit and property tests (Python filter)
-        run: pytest -q tests/test_plan.py --junitxml=.tmp/unit/pytest.xml
+      - name: Python unit and property tests
+        run: pytest -q tests --junitxml=.tmp/unit/pytest.xml
       - name: Capacity plan parity (JS calculator vs the same golden cases)
         run: node --test tests/capacity/parity.test.mjs
       - name: Rendered configs match docs/rendered

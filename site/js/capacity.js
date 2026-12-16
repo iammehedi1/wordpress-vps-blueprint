@@ -19,6 +19,8 @@ export const PLAN_DEFAULTS = Object.freeze({
 
 export class PlanError extends Error {}
 
+const PM_MODES = Object.freeze(['ondemand', 'dynamic', 'static']);
+
 const fdiv = (a, b) => Math.floor(a / b);
 const cdiv = (a, b) => -Math.floor(-a / b);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -31,9 +33,47 @@ export function pmSpares(maxChildren) {
 }
 
 export function capacityPlan(sites, memoryMb, knobs = {}) {
+  if (knobs === undefined || knobs === null) knobs = {};
+  if (typeof knobs !== 'object' || Array.isArray(knobs)) {
+    throw new PlanError('knobs must be a mapping');
+  }
   const k = { ...PLAN_DEFAULTS, ...knobs };
+  if (!Array.isArray(sites) || sites.length === 0) {
+    throw new PlanError('sites must be a non-empty list');
+  }
+  for (const key of Object.keys(PLAN_DEFAULTS)) {
+    if (key in k && !Number.isInteger(k[key])) {
+      throw new PlanError(`knob ${key} must be an integer, got ${JSON.stringify(k[key])}`);
+    }
+  }
   if (!Number.isInteger(memoryMb) || memoryMb < 512) {
     throw new PlanError(`memory_mb must be an integer >= 512, got ${memoryMb}`);
+  }
+  for (const s of sites) {
+    if (s === null || typeof s !== 'object' || Array.isArray(s)) {
+      throw new PlanError('every site must be a mapping');
+    }
+    for (const key of ['name', 'weight', 'worker_mb', 'pm', 'min_children', 'max_children_cap']) {
+      if (!(key in s)) {
+        throw new PlanError(`site ${JSON.stringify(s.name)}: missing ${key}`);
+      }
+    }
+    if (typeof s.name !== 'string' || s.name === '') {
+      throw new PlanError(`site ${JSON.stringify(s.name)}: name must be a non-empty string`);
+    }
+    if (!PM_MODES.includes(s.pm)) {
+      throw new PlanError(`site ${s.name}: pm must be one of ${PM_MODES.join(', ')}`);
+    }
+    const checkInt = (key, lo, hi) => {
+      const value = s[key];
+      if (!Number.isInteger(value) || value < lo || value > hi) {
+        throw new PlanError(`site ${s.name}: ${key} must be an integer in [${lo}, ${hi}], got ${JSON.stringify(value)}`);
+      }
+    };
+    checkInt('weight', 1, 100);
+    checkInt('worker_mb', 16, 2048);
+    checkInt('min_children', 1, 64);
+    checkInt('max_children_cap', s.min_children, 1024);
   }
   const m = memoryMb;
   const reserved = Math.max(k.reserved_os_min_mb, fdiv(m * k.reserved_os_pct, 100));

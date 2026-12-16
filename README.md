@@ -22,7 +22,7 @@ ansible-galaxy collection install -r collections/requirements.yml
 cp inventory/example/group_vars/wordpress/vault.yml.example inventory/example/group_vars/wordpress/vault.yml
 # set 16+ letter/digit secrets (openssl rand -hex 24), then:
 ansible-vault encrypt inventory/example/group_vars/wordpress/vault.yml
-ansible-playbook playbooks/render.yml --ask-vault-pass -e wpb_memory_mb=4096   # review every config, no SSH
+ansible-playbook playbooks/render.yml --ask-vault-pass -e wpb_memory_mb=4096   # review rendered configs, no SSH
 ansible-playbook playbooks/site.yml --ask-vault-pass                            # apply; run twice, expect changed=0
 ```
 
@@ -59,7 +59,7 @@ PASS  anonymous GET is stored, then served from cache with the same body
       shop  GET /cart/                                           BYPASS  woo-page;
 ```
 
-Rendered configs for the CI and example inventories are committed in [`docs/rendered/`](docs/rendered/); CI fails if a template change is not reflected there.
+Rendered configs for the CI and example inventories are committed in [`docs/rendered/`](docs/rendered/); CI fails if a rendered template change is not reflected there.
 
 ## How it works
 
@@ -83,7 +83,7 @@ flowchart LR
 Decisions that are not obvious:
 
 - **Root owns code, the site user owns only `uploads/`, `cache/`, `tmp/`.** A compromised PHP process cannot rewrite plugins. Updates go through a deploy, not the dashboard.
-- **Pools are sized by integer arithmetic, then checked.** `max_children = clamp(floor(php_budget x weight / total_weight / worker_mb), min, cap)`; the play fails rather than overcommits. MariaDB `max_connections` = total workers + 20. The same code runs in the browser calculator; both are tested against shared golden cases and 3,000 random hosts.
+- **Pools are sized by integer arithmetic, then checked.** `max_children = clamp(floor(php_budget x weight / total_weight / worker_mb), min, cap)`; the play fails rather than overcommits. MariaDB `max_connections` = total workers + 20. The same code runs in the browser calculator; both are tested against the shared golden cases, and the Python filter also has property tests over 3,000 random hosts.
 - **Cache bypass maps read `$request_uri`, not `$uri`.** After `try_files` the PHP location sees `$uri = /index.php`, so a `$uri` map would cache `/cart/`. Each map returns a reason, exposed as `X-WPB-Cache-Skip`.
 - **One Redis, one ACL user per site** (`~prefix:*`, `-@dangerous`, default user off). `SCAN` stays allowed for the object-cache plugin's selective flush, so key names (not values) are visible across sites.
 - **sshd drop-in is `10-wpb.conf`.** sshd keeps the first value; that beats cloud-init's `50-cloud-init.conf`. A lockout check refuses to disable passwords without an `authorized_keys`.
@@ -107,7 +107,7 @@ Decisions that are not obvious:
 
 | Where | What ran | Versions |
 |---|---|---|
-| Local (macOS controller) | yamllint, ansible-lint (production), actionlint, syntax-check, shellcheck, `php -l`, pytest (1052 tests), node parity tests, rendered-config diff | ansible-core 2.22.1 |
+| Local (macOS controller) | yamllint, ansible-lint (production), actionlint, syntax-check, shellcheck, `php -l`, pytest (1097 tests), node parity tests, rendered-config diff | ansible-core 2.22.1 |
 | CI `static` | same as local | Python 3.12, Node 24 |
 | CI `molecule` | converge, idempotence, 22 testinfra tests in a clean Ubuntu 24.04 container (3 sites, UFW off) | docker driver |
 | CI `vm-test` | full test on the GitHub-hosted Ubuntu 24.04 runner VM, `connection: local` | nginx 1.24, PHP 8.3, MariaDB 10.11, Redis 7.0, fail2ban 1.0.2 |

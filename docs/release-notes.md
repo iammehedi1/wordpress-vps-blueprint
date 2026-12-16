@@ -1,5 +1,14 @@
 # Release notes
 
+## Unreleased
+
+### Fixed
+
+- `wpb_normalize_sites`: full-match validation (rejects trailing newlines in names, DNS names, DB names/users, secrets and Redis prefixes), rejects trailing-hyphen DNS labels, reserved Linux/DB/Redis names, shared or overlapping Redis prefixes, duplicate `user`/`db_name`, non-boolean flags and out-of-range timeouts; `user` names must begin lowercase and end alphanumeric. `wpb_capacity_plan` and the JS calculator reject empty site lists, malformed site entries and non-mapping/non-integer knobs.
+- `tools/build_site.py`: escapes artifact-derived table values, escapes `<` in the embedded plan JSON, checks the generated page and `meta.json` for leaked paths/addresses, refuses malformed/skipped/empty JUnit results and failed Molecule recaps, and reports malformed JSON/artifact fields cleanly.
+- `wpb-restore` refuses an empty `uploads.tar.gz` with an explicit message before taking a snapshot or importing; `wpb-backup` removes a partial backup directory if a step fails, so retention only counts complete sets (covered in the VM test).
+- CI static now runs `pytest -q tests` (1,097 Python tests) and the new `tests/test_build_site.py`; node parity tests are 11.
+
 ## v0.2.0 (2026-12-16)
 
 Several isolated sites per host, pools sized from RAM, hardening, WooCommerce-safe cache, per-site Redis ACL users, Molecule, and a restore drill that attacks the restore script.

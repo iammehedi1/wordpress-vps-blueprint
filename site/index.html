@@ -89,7 +89,7 @@ redis_budget = clamp(5% of RAM, 64, 1024) x 1.25 for fragmentation
 php_budget   = RAM - os_reserve - innodb_pool - 256 (MariaDB) - redis_budget - 128 (OPcache) - 32 (FPM master)
 max_children = clamp(floor(php_budget x weight / total_weight / worker_mb), min_children, max_children_cap)
 max_connections = sum(max_children) + 20</code></pre>
-  <p>If the minimum pools do not fit, the play fails instead of overcommitting. The arithmetic is integer-only, so the Ansible filter and this page's calculator (the same logic ported to JavaScript) agree exactly; CI checks both against <a href="https://github.com/iammehedi1/wordpress-vps-blueprint/blob/main/tests/capacity/cases.json">eight golden cases</a> and 3,000 random hosts.</p>
+  <p>If the minimum pools do not fit, the play fails instead of overcommitting. The arithmetic is integer-only, so the Ansible filter and this page's calculator (the same logic ported to JavaScript) agree exactly; CI checks both against <a href="https://github.com/iammehedi1/wordpress-vps-blueprint/blob/main/tests/capacity/cases.json">eight golden cases</a>, and the Python filter also has property tests over 3,000 random hosts.</p>
   <!--slot:plan-ci-->
   <!--slot:plan-json-->
 

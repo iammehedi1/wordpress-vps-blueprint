@@ -377,6 +377,26 @@ for _ in 1 2 3; do sleep 1.1; sudo /usr/local/sbin/wpb-backup docs 2 > /dev/null
 n=$(sudo find /var/backups/wp-blueprint/docs -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' | wc -l)
 [[ $n == 2 ]] || fail "retention kept $n sets, want 2"
 ok "retention: wpb-backup docs 2 keeps exactly the newest 2 sets"
+# A failing dump must not leave a stamp directory that retention later counts as a set.
+failbin=$(mktemp -d)
+printf '#!/bin/sh\nexit 1\n' > "$failbin/mysqldump"
+chmod 0755 "$failbin/mysqldump"
+sudo tee /etc/wp-blueprint/failtest.env > /dev/null <<'EOF'
+WPB_SITE=failtest
+WPB_SITE_USER=nobody
+WPB_SITE_GROUP=nogroup
+WPB_SITE_ROOT=/tmp/wpb-failroot
+WPB_DB_NAME=failtest
+WPB_BACKUP_ROOT=/tmp/wpb-failroot/backups
+EOF
+if sudo env PATH="$failbin:$PATH" /usr/local/sbin/wpb-backup failtest > /dev/null 2>&1; then
+  fail "wpb-backup succeeded while mysqldump failed"
+fi
+n=$(sudo find /tmp/wpb-failroot/backups/failtest -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+sudo rm -rf /tmp/wpb-failroot /etc/wp-blueprint/failtest.env
+rm -rf "$failbin"
+[[ $n == 0 ]] || fail "failed backup left $n partial set(s)"
+ok "a failed backup removes its partial set before retention can count it"
 
 sec "Restore drill: blog -> blogrestore"
 code=$(req blogrestore /health.php -o "$EVID/restore-before.json" -w '%{http_code}')
@@ -396,11 +416,24 @@ ok "tampered set refused (checksum verification failed; nothing restored), targe
 # Hostile archives with valid checksums: the archive checks, not the checksums, must stop them.
 # evil <name> <expected refusal> <member spec>; spec "f:path" = file, "l:path>target" = symlink.
 evil() {
-  local name=$1 want=$2 d=backups/ci/blog/evil-$1
+  local name=$1 want=$2 d=backups/ci/blog/evil-$1 archive
   shift 2
   rm -rf "$d" && mkdir -p "$d"
   cp "$set_dir/db.sql.gz" "$set_dir/manifest.txt" "$d/"
-  python3 - "$d/uploads.tar.gz" "$@" <<'PY'
+  archive=$PWD/$d/uploads.tar.gz
+  if [[ $# -eq 0 ]]; then
+    local stage
+    stage=$(mktemp -d)
+    if ! tar -czf "$archive" -C "$stage" --files-from /dev/null 2>/dev/null; then
+      python3 - "$archive" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz"):
+    pass
+PY
+    fi
+    rmdir "$stage"
+  else
+    python3 - "$archive" "$@" <<'PY'
 import io, sys, tarfile
 with tarfile.open(sys.argv[1], "w:gz") as t:
     for spec in sys.argv[2:]:
@@ -413,6 +446,7 @@ with tarfile.open(sys.argv[1], "w:gz") as t:
             info = tarfile.TarInfo(name); info.type = tarfile.SYMTYPE; info.linkname = target
             t.addfile(info)
 PY
+  fi
   (cd "$d" && sha256sum db.sql.gz uploads.tar.gz manifest.txt > SHA256SUMS)
   if play playbooks/restore.yml -e restore_site=blogrestore -e "restore_from_local=$PWD/$d" -e restore_confirm=blogrestore \
     > "$EVID/restore-evil-$name.log" 2>&1; then fail "hostile archive ($name) was restored"; fi
@@ -422,8 +456,9 @@ PY
 evil outside "members outside uploads/" f:uploads/a.txt f:etc/cron.d/x
 evil dotdot ".. path components" f:uploads/a.txt f:uploads/../../../../etc/cron.d/x
 evil symlink "links or special files" f:uploads/a.txt "l:uploads/passwd>/etc/passwd"
+evil empty "archive is empty"
 [[ $(req blogrestore /health.php -o /dev/null -w '%{http_code}') == 503 ]] || fail "target changed after a refused hostile archive"
-ok "hostile archives with valid checksums are refused: file outside uploads/, ../ path, symlink"
+ok "hostile archives with valid checksums are refused: file outside uploads/, ../ path, symlink, empty archive"
 if play playbooks/restore.yml -e restore_site=blogrestore -e "restore_from_local=$PWD/$set_dir" -e restore_confirm=blog \
   > "$EVID/restore-wrong-confirm.log" 2>&1; then
   fail "restore ran with a mismatched confirmation"
