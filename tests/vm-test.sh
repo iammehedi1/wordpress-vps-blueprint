@@ -52,6 +52,7 @@ diag() {
   for s in "${SITES[@]}"; do sudo tail -n 15 "/var/log/nginx/$s.error.log" >&2 2>&1 || true; done
   sudo nginx -t >&2 2>&1 || true
   sudo journalctl -u php8.3-fpm -u redis-server -u fail2ban -u mariadb --no-pager -n 60 >&2 2>&1 || true
+  sudo tail -n 40 /var/log/fail2ban.log >&2 2>&1 || true
 }
 play() { ansible-playbook -i inventory/ci "$@"; }
 secret() { cat "$SECRETS/$1"; }
@@ -334,8 +335,15 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 [[ $banned == *203.0.113.50* ]] || fail "203.0.113.50 not banned: $banned"
-sudo ufw status > "$EVID/ufw-status-during-ban.txt"
-grep -q 'DENY.*203.0.113.50' "$EVID/ufw-status-during-ban.txt" || fail "ban did not reach UFW"
+# The ban list updates before the action thread has run ufw, so poll for the rule.
+for _ in $(seq 1 20); do
+  sudo ufw status > "$EVID/ufw-status-during-ban.txt"
+  grep -q 'DENY.*203.0.113.50' "$EVID/ufw-status-during-ban.txt" && break
+  sleep 1
+done
+grep -q 'DENY.*203.0.113.50' "$EVID/ufw-status-during-ban.txt" \
+  || { sudo tail -n 30 /var/log/fail2ban.log >&2; cat "$EVID/ufw-status-during-ban.txt" >&2; fail "ban did not reach UFW"; }
+grep 'DENY.*203.0.113.50' "$EVID/ufw-status-during-ban.txt" | tr -s ' ' | sed 's/^/      ufw: /' | tee -a "$OUT"
 sudo fail2ban-client set wpb-wordpress-login unbanip 203.0.113.50 > /dev/null
 ok "7 failed logins from 203.0.113.50 (synthetic log lines) -> banned by fail2ban -> DENY rule in UFW -> unbanned"
 

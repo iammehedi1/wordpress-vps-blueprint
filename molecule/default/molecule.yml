@@ -2,10 +2,10 @@
 # Clean Ubuntu 24.04 container with systemd (docker driver). Converges playbooks/site.yml itself,
 # checks idempotence, then verifies with testinfra. UFW is off: a container shares the runner's
 # netfilter, so the firewall role is covered by tests/vm-test.sh on the runner VM instead.
+# Collections come from collections/requirements.yml, installed by CI before molecule runs.
 dependency:
   name: galaxy
-  options:
-    requirements-file: ${MOLECULE_PROJECT_DIRECTORY}/collections/requirements.yml
+  enabled: false
 driver:
   name: docker
 platforms:
@@ -68,7 +68,6 @@ verifier:
     v: true
 scenario:
   test_sequence:
-    - dependency
     - destroy
     - syntax
     - create
