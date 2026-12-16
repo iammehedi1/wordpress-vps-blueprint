@@ -67,7 +67,8 @@ req() {
   curl -sk --max-time 10 --resolve "${HOST[$site]}:$HTTP:127.0.0.1" --resolve "${HOST[$site]}:$HTTPS:127.0.0.1" \
     "$@" "$(url "$site" "$path")"
 }
-hdr() { tr -d '\r' | awk -v h="$(tr '[:upper:]' '[:lower:]' <<<"$1"):" 'tolower($1) == h { $1 = ""; sub(/^ /, ""); print; exit }'; }
+# Reads all input (no early exit) so the writer never gets SIGPIPE under pipefail.
+hdr() { tr -d '\r' | awk -v h="$(tr '[:upper:]' '[:lower:]' <<<"$1"):" '!done && tolower($1) == h { $1 = ""; sub(/^ /, ""); print; done = 1 }'; }
 
 # recap <logfile> [expected changed count]
 recap() {
@@ -239,7 +240,8 @@ ok "ACME challenge path is served over plain HTTP from the shared webroot"
 if curl -sk --max-time 5 --tls-max 1.1 --resolve "blog.example.test:$HTTPS:127.0.0.1" -o /dev/null "https://blog.example.test:$HTTPS/"; then
   fail "TLS 1.1 accepted"
 fi
-proto=$(echo | openssl s_client -connect "127.0.0.1:$HTTPS" -servername blog.example.test 2>/dev/null | awk '/Protocol *:/ {print $3; exit}')
+tls_out=$(echo | openssl s_client -brief -connect "127.0.0.1:$HTTPS" -servername blog.example.test 2>&1 || true)
+proto=$(awk -F': ' '/^Protocol version/ {print $2}' <<<"$tls_out")
 [[ $proto == TLSv1.3 || $proto == TLSv1.2 ]] || fail "TLS protocol $proto"
 ok "TLS 1.1 is refused; TLS 1.2+ negotiates" "negotiated $proto"
 sudo grep -q -- '--staging' /etc/wp-blueprint/certbot/blog.sh || fail "certbot command not staged"
