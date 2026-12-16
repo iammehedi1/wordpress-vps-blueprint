@@ -1,0 +1,34 @@
+---
+- name: Validate wp_sites and fill per-site defaults
+  ansible.builtin.set_fact:
+    plan_sites: "{{ wp_sites | wpb_normalize_sites(wpb_site_defaults) }}"
+  no_log: true  # the list carries DB and Redis passwords
+
+- name: Require a Redis admin password from vault or a lookup
+  ansible.builtin.assert:
+    that:
+      - wpb_redis_admin_password is defined
+      - wpb_redis_admin_password is match('^[A-Za-z0-9]{16,}$')
+    fail_msg: wpb_redis_admin_password must be 16+ letters/digits (ansible-vault or a password lookup).
+    quiet: true
+  no_log: true
+
+- name: Size MariaDB, Redis and every PHP-FPM pool from the host's RAM
+  ansible.builtin.set_fact:
+    plan_capacity: "{{ plan_sites | wpb_capacity_plan(wpb_memory_mb | int, wpb_plan_knobs) }}"
+
+- name: Record the capacity plan on the host
+  ansible.builtin.copy:
+    dest: /etc/wp-blueprint/capacity-plan.json
+    content: "{{ plan_capacity | to_nice_json(indent=2) }}\n"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Show the plan
+  ansible.builtin.debug:
+    msg: >-
+      {{ plan_capacity.memory_mb }} MB: os {{ plan_capacity.reserved_os_mb }}, innodb {{ plan_capacity.mariadb.buffer_pool_mb }},
+      redis {{ plan_capacity.redis.maxmemory_mb }}, php budget {{ plan_capacity.php.budget_mb }};
+      {% for p in plan_capacity.php.pools %}{{ p.name }}={{ p.pm }}/{{ p.max_children }}x{{ p.worker_mb }}MB {% endfor %};
+      headroom {{ plan_capacity.headroom_mb }} MB

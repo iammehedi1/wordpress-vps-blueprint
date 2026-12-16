@@ -1,0 +1,437 @@
+[
+  {
+    "id": "ci-4gb-four-sites",
+    "note": "The plan CI provisions (memory_mb pinned to 4096)",
+    "memory_mb": 4096,
+    "sites": [
+      {
+        "name": "blog",
+        "weight": 1,
+        "worker_mb": 64,
+        "pm": "ondemand",
+        "min_children": 2,
+        "max_children_cap": 64
+      },
+      {
+        "name": "shop",
+        "weight": 3,
+        "worker_mb": 128,
+        "pm": "dynamic",
+        "min_children": 2,
+        "max_children_cap": 64
+      },
+      {
+        "name": "docs",
+        "weight": 1,
+        "worker_mb": 64,
+        "pm": "ondemand",
+        "min_children": 2,
+        "max_children_cap": 64
+      },
+      {
+        "name": "blogrestore",
+        "weight": 1,
+        "worker_mb": 64,
+        "pm": "ondemand",
+        "min_children": 2,
+        "max_children_cap": 64
+      }
+    ],
+    "expect": {
+      "memory_mb": 4096,
+      "reserved_os_mb": 512,
+      "mariadb": {
+        "buffer_pool_mb": 1024,
+        "overhead_mb": 256,
+        "max_connections": 39
+      },
+      "redis": {
+        "maxmemory_mb": 204,
+        "budget_mb": 255
+      },
+      "php": {
+        "opcache_mb": 128,
+        "master_mb": 32,
+        "budget_mb": 1889,
+        "worst_case_mb": 1664,
+        "max_children_total": 19,
+        "pools": [
+          {
+            "name": "blog",
+            "weight": 1,
+            "worker_mb": 64,
+            "share_mb": 314,
+            "pm": "ondemand",
+            "max_children": 4,
+            "limited_by": "memory",
+            "worst_case_mb": 256
+          },
+          {
+            "name": "shop",
+            "weight": 3,
+            "worker_mb": 128,
+            "share_mb": 944,
+            "pm": "dynamic",
+            "max_children": 7,
+            "limited_by": "memory",
+            "worst_case_mb": 896,
+            "start_servers": 2,
+            "min_spare_servers": 1,
+            "max_spare_servers": 4
+          },
+          {
+            "name": "docs",
+            "weight": 1,
+            "worker_mb": 64,
+            "share_mb": 314,
+            "pm": "ondemand",
+            "max_children": 4,
+            "limited_by": "memory",
+            "worst_case_mb": 256
+          },
+          {
+            "name": "blogrestore",
+            "weight": 1,
+            "worker_mb": 64,
+            "share_mb": 314,
+            "pm": "ondemand",
+            "max_children": 4,
+            "limited_by": "memory",
+            "worst_case_mb": 256
+          }
+        ]
+      },
+      "worst_case_total_mb": 3359,
+      "headroom_mb": 225
+    }
+  },
+  {
+    "id": "2gb-single-blog",
+    "memory_mb": 2048,
+    "sites": [
+      {
+        "name": "blog",
+        "weight": 1,
+        "worker_mb": 64,
+        "pm": "ondemand",
+        "min_children": 2,
+        "max_children_cap": 64
+      }
+    ],
+    "expect": {
+      "memory_mb": 2048,
+      "reserved_os_mb": 512,
+      "mariadb": {
+        "buffer_pool_mb": 512,
+        "overhead_mb": 256,
+        "max_connections": 27
+      },
+      "redis": {
+        "maxmemory_mb": 102,
+        "budget_mb": 128
+      },
+      "php": {
+        "opcache_mb": 128,
+        "master_mb": 32,
+        "budget_mb": 480,
+        "worst_case_mb": 448,
+        "max_children_total": 7,
+        "pools": [
+          {
+            "name": "blog",
+            "weight": 1,
+            "worker_mb": 64,
+            "share_mb": 480,
+            "pm": "ondemand",
+            "max_children": 7,
+            "limited_by": "memory",
+            "worst_case_mb": 448
+          }
+        ]
+      },
+      "worst_case_total_mb": 1504,
+      "headroom_mb": 32
+    }
+  },
+  {
+    "id": "1gb-too-small",
+    "note": "Fixed costs alone exceed 1 GB; must fail, not overcommit",
+    "memory_mb": 1024,
+    "sites": [
+      {
+        "name": "blog",
+        "weight": 1,
+        "worker_mb": 64,
+        "pm": "ondemand",
+        "min_children": 2,
+        "max_children_cap": 64
+      }
+    ],
+    "error": "1024 MB RAM leaves -240 MB for PHP-FPM but the minimum pools need 128 MB; add RAM, drop sites or lower worker_mb/min_children"
+  },
+  {
+    "id": "16gb-cap-reached",
+    "memory_mb": 16384,
+    "sites": [
+      {
+        "name": "shop",
+        "weight": 1,
+        "worker_mb": 96,
+        "pm": "static",
+        "min_children": 4,
+        "max_children_cap": 64
+      }
+    ],
+    "expect": {
+      "memory_mb": 16384,
+      "reserved_os_mb": 1638,
+      "mariadb": {
+        "buffer_pool_mb": 4096,
+        "overhead_mb": 256,
+        "max_connections": 84
+      },
+      "redis": {
+        "maxmemory_mb": 819,
+        "budget_mb": 1024
+      },
+      "php": {
+        "opcache_mb": 128,
+        "master_mb": 32,
+        "budget_mb": 9210,
+        "worst_case_mb": 6144,
+        "max_children_total": 64,
+        "pools": [
+          {
+            "name": "shop",
+            "weight": 1,
+            "worker_mb": 96,
+            "share_mb": 9210,
+            "pm": "static",
+            "max_children": 64,
+            "limited_by": "max_children_cap",
+            "worst_case_mb": 6144
+          }
+        ]
+      },
+      "worst_case_total_mb": 11680,
+      "headroom_mb": 3066
+    }
+  },
+  {
+    "id": "min-clamp-fits",
+    "memory_mb": 4096,
+    "sites": [
+      {
+        "name": "big",
+        "weight": 19,
+        "worker_mb": 64,
+        "pm": "dynamic",
+        "min_children": 2,
+        "max_children_cap": 20
+      },
+      {
+        "name": "tiny",
+        "weight": 1,
+        "worker_mb": 128,
+        "pm": "ondemand",
+        "min_children": 1,
+        "max_children_cap": 8
+      }
+    ],
+    "expect": {
+      "memory_mb": 4096,
+      "reserved_os_mb": 512,
+      "mariadb": {
+        "buffer_pool_mb": 1024,
+        "overhead_mb": 256,
+        "max_connections": 41
+      },
+      "redis": {
+        "maxmemory_mb": 204,
+        "budget_mb": 255
+      },
+      "php": {
+        "opcache_mb": 128,
+        "master_mb": 32,
+        "budget_mb": 1889,
+        "worst_case_mb": 1408,
+        "max_children_total": 21,
+        "pools": [
+          {
+            "name": "big",
+            "weight": 19,
+            "worker_mb": 64,
+            "share_mb": 1794,
+            "pm": "dynamic",
+            "max_children": 20,
+            "limited_by": "max_children_cap",
+            "worst_case_mb": 1280,
+            "start_servers": 5,
+            "min_spare_servers": 3,
+            "max_spare_servers": 10
+          },
+          {
+            "name": "tiny",
+            "weight": 1,
+            "worker_mb": 128,
+            "share_mb": 94,
+            "pm": "ondemand",
+            "max_children": 1,
+            "limited_by": "min_children",
+            "worst_case_mb": 128
+          }
+        ]
+      },
+      "worst_case_total_mb": 3103,
+      "headroom_mb": 481
+    }
+  },
+  {
+    "id": "min-clamp-overcommits",
+    "note": "The minimum clamp pushes the host past its PHP budget; must fail",
+    "memory_mb": 2048,
+    "sites": [
+      {
+        "name": "big",
+        "weight": 9,
+        "worker_mb": 64,
+        "pm": "dynamic",
+        "min_children": 1,
+        "max_children_cap": 64
+      },
+      {
+        "name": "tiny",
+        "weight": 1,
+        "worker_mb": 128,
+        "pm": "ondemand",
+        "min_children": 2,
+        "max_children_cap": 8
+      }
+    ],
+    "error": "pools need 640 MB at full load but the PHP-FPM budget is 480 MB; lower min_children or worker_mb"
+  },
+  {
+    "id": "8gb-woo-heavy-custom-knobs",
+    "memory_mb": 8192,
+    "knobs": {
+      "mariadb_buffer_pool_pct": 40,
+      "opcache_mb": 256
+    },
+    "sites": [
+      {
+        "name": "shop",
+        "weight": 4,
+        "worker_mb": 160,
+        "pm": "dynamic",
+        "min_children": 4,
+        "max_children_cap": 64
+      },
+      {
+        "name": "blog",
+        "weight": 1,
+        "worker_mb": 64,
+        "pm": "ondemand",
+        "min_children": 2,
+        "max_children_cap": 16
+      }
+    ],
+    "expect": {
+      "memory_mb": 8192,
+      "reserved_os_mb": 819,
+      "mariadb": {
+        "buffer_pool_mb": 3200,
+        "overhead_mb": 256,
+        "max_connections": 44
+      },
+      "redis": {
+        "maxmemory_mb": 409,
+        "budget_mb": 512
+      },
+      "php": {
+        "opcache_mb": 256,
+        "master_mb": 32,
+        "budget_mb": 3117,
+        "worst_case_mb": 2976,
+        "max_children_total": 24,
+        "pools": [
+          {
+            "name": "shop",
+            "weight": 4,
+            "worker_mb": 160,
+            "share_mb": 2493,
+            "pm": "dynamic",
+            "max_children": 15,
+            "limited_by": "memory",
+            "worst_case_mb": 2400,
+            "start_servers": 4,
+            "min_spare_servers": 2,
+            "max_spare_servers": 8
+          },
+          {
+            "name": "blog",
+            "weight": 1,
+            "worker_mb": 64,
+            "share_mb": 623,
+            "pm": "ondemand",
+            "max_children": 9,
+            "limited_by": "memory",
+            "worst_case_mb": 576
+          }
+        ]
+      },
+      "worst_case_total_mb": 7232,
+      "headroom_mb": 141
+    }
+  },
+  {
+    "id": "64gb-buffer-pool-max",
+    "memory_mb": 65536,
+    "knobs": {
+      "mariadb_buffer_pool_pct": 50
+    },
+    "sites": [
+      {
+        "name": "shop",
+        "weight": 1,
+        "worker_mb": 128,
+        "pm": "static",
+        "min_children": 4,
+        "max_children_cap": 200
+      }
+    ],
+    "expect": {
+      "memory_mb": 65536,
+      "reserved_os_mb": 6553,
+      "mariadb": {
+        "buffer_pool_mb": 16384,
+        "overhead_mb": 256,
+        "max_connections": 220
+      },
+      "redis": {
+        "maxmemory_mb": 1024,
+        "budget_mb": 1280
+      },
+      "php": {
+        "opcache_mb": 128,
+        "master_mb": 32,
+        "budget_mb": 40903,
+        "worst_case_mb": 25600,
+        "max_children_total": 200,
+        "pools": [
+          {
+            "name": "shop",
+            "weight": 1,
+            "worker_mb": 128,
+            "share_mb": 40903,
+            "pm": "static",
+            "max_children": 200,
+            "limited_by": "max_children_cap",
+            "worst_case_mb": 25600
+          }
+        ]
+      },
+      "worst_case_total_mb": 43680,
+      "headroom_mb": 15303
+    }
+  }
+]
