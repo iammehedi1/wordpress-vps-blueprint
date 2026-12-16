@@ -130,10 +130,11 @@ Not tested over SSH against a fresh cloud VPS.
 
 ## Related tools
 
-- [wp-incident-lab](https://github.com/iammehedi1/wp-incident-lab): reproduces a 504 from a saturated PHP-FPM pool.
-- [slowlog-lens](https://github.com/iammehedi1/slowlog-lens): reads the per-pool slowlogs this blueprint writes.
-- [nginx-wp-lint](https://github.com/iammehedi1/nginx-wp-lint): lints WordPress nginx configs like `docs/rendered/`.
-- [woo-cache-check](https://github.com/iammehedi1/woo-cache-check): catches WooCommerce page-cache leaks from outside.
+- [wp-incident-lab](https://github.com/iammehedi1/wp-incident-lab): Docker lab that reproduces five WordPress outages, including a 504 from a saturated PHP-FPM pool; use it to practice or verify the failure mode the blueprint's pool sizing prevents.
+- [slowlog-lens](https://github.com/iammehedi1/slowlog-lens): WordPress-aware PHP-FPM slowlog analyzer; use it to read the per-pool slowlogs the blueprint configures.
+- [nginx-wp-lint](https://github.com/iammehedi1/nginx-wp-lint): WordPress-aware nginx config linter; use it to check rendered nginx configs before or after applying the blueprint.
+- [woo-cache-check](https://github.com/iammehedi1/woo-cache-check): GitHub Action and CLI that tests WooCommerce page-cache leaks; use it to verify the fastcgi cache bypass from outside after a deploy.
+- [fpm-capacity-planner](https://github.com/iammehedi1/fpm-capacity-planner): PHP-FPM pool sizing from memory, traffic and service times; use it to refine per-site pool sizes beyond the blueprint's RAM split.
 
 ## License
 
