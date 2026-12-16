@@ -1,0 +1,34 @@
+---
+- name: Install UFW
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+
+# Rules first, enable last: enabling with no allow rule would cut the SSH session.
+- name: Rate-limit SSH (6 new connections per 30 s per source)
+  community.general.ufw:
+    rule: limit
+    port: "{{ wpb_ssh_port | string }}"
+    proto: tcp
+    comment: wpb ssh
+
+- name: Allow HTTP and HTTPS
+  community.general.ufw:
+    rule: allow
+    port: "{{ item | string }}"
+    proto: tcp
+    comment: wpb web
+  loop: "{{ [wpb_http_port, wpb_https_port] + wpb_firewall_extra_tcp }}"
+
+- name: Deny other incoming traffic, allow outgoing
+  community.general.ufw:
+    direction: "{{ item.direction }}"
+    default: "{{ item.policy }}"
+  loop:
+    - {direction: incoming, policy: deny}
+    - {direction: outgoing, policy: allow}
+
+- name: Enable UFW with low logging
+  community.general.ufw:
+    state: enabled
+    logging: "low"

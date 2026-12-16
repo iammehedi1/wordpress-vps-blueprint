@@ -1,0 +1,47 @@
+{
+  "headroom_mb": 33,
+  "mariadb": {
+    "buffer_pool_mb": 1024,
+    "max_connections": 38,
+    "overhead_mb": 256
+  },
+  "memory_mb": 4096,
+  "php": {
+    "budget_mb": 1889,
+    "master_mb": 32,
+    "max_children_total": 18,
+    "opcache_mb": 128,
+    "pools": [
+      {
+        "limited_by": "memory",
+        "max_children": 7,
+        "name": "blog",
+        "pm": "ondemand",
+        "share_mb": 472,
+        "weight": 1,
+        "worker_mb": 64,
+        "worst_case_mb": 448
+      },
+      {
+        "limited_by": "memory",
+        "max_children": 11,
+        "max_spare_servers": 6,
+        "min_spare_servers": 2,
+        "name": "shop",
+        "pm": "dynamic",
+        "share_mb": 1416,
+        "start_servers": 3,
+        "weight": 3,
+        "worker_mb": 128,
+        "worst_case_mb": 1408
+      }
+    ],
+    "worst_case_mb": 1856
+  },
+  "redis": {
+    "budget_mb": 255,
+    "maxmemory_mb": 204
+  },
+  "reserved_os_mb": 512,
+  "worst_case_total_mb": 3551
+}

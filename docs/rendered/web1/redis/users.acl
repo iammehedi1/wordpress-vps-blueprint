@@ -1,0 +1,4 @@
+user default off resetkeys resetchannels -@all
+user wpb-admin on #02c1c1532c45144dec01807635480ff703bc75a7c6c8dccb49d7049ebae7706f ~* &* +@all
+user blog on #766ea0ef29c767174d546adbdf49b4926b9fa889a0c489072041bc2312e60353 resetkeys ~blog:* resetchannels &blog:* +@all -@dangerous
+user shop on #77211557d1ffdaa4073eceaddd4b9c514805edbf4f5461223803f02391e680ca resetkeys ~shop:* resetchannels &shop:* +@all -@dangerous

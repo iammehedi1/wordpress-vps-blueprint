@@ -1,0 +1,6 @@
+# Managed by wordpress-vps-blueprint. Included inside each site's PHP locations.
+include snippets/fastcgi-php.conf;
+fastcgi_read_timeout 75s;
+fastcgi_buffers 16 16k;
+fastcgi_buffer_size 32k;
+fastcgi_hide_header X-Powered-By;

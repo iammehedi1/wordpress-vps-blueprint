@@ -1,0 +1,40 @@
+---
+- name: Install Redis and the PHP extension
+  ansible.builtin.apt:
+    name:
+      - redis-server
+      - php-redis
+    state: present
+
+- name: Install the blueprint Redis settings (loopback, ACL file, maxmemory from the plan)
+  ansible.builtin.template:
+    src: wpb.conf.j2
+    dest: /etc/redis/wpb.conf
+    owner: redis
+    group: redis
+    mode: "0640"
+  notify: Restart redis
+
+# Stored as SHA-256 hashes (#<hex>), so the file never holds a plaintext password.
+- name: Install the ACL file (default user off, one user per site)
+  ansible.builtin.template:
+    src: users.acl.j2
+    dest: /etc/redis/users.acl
+    owner: redis
+    group: redis
+    mode: "0640"
+  notify: Restart redis
+
+# Last include wins in redis.conf, so the blueprint file overrides the package defaults.
+- name: Include the blueprint settings at the end of redis.conf
+  ansible.builtin.lineinfile:
+    path: /etc/redis/redis.conf
+    line: include /etc/redis/wpb.conf
+    insertafter: EOF
+  notify: Restart redis
+
+- name: Start and enable Redis
+  ansible.builtin.service:
+    name: redis-server
+    state: started
+    enabled: true

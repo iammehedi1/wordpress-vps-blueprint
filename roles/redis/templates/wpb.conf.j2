@@ -1,0 +1,7 @@
+# Managed by wordpress-vps-blueprint
+bind 127.0.0.1 -::1
+port {{ wpb_redis_port }}
+protected-mode yes
+aclfile /etc/redis/users.acl
+maxmemory {{ plan_capacity.redis.maxmemory_mb }}mb
+maxmemory-policy {{ wpb_redis_maxmemory_policy }}

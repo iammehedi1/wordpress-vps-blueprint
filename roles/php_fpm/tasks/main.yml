@@ -11,3 +11,22 @@
   notify:
     - Check php-fpm config
     - Reload php-fpm
+
+# One FPM master means one OPcache segment shared by every pool. validate_permission makes
+# OPcache check the requesting pool user can read the file, so site A cannot run site B's cached scripts.
+- name: Size OPcache from the plan and isolate it between pools
+  ansible.builtin.copy:
+    dest: "/etc/php/{{ php_version }}/fpm/conf.d/99-wpb-opcache.ini"
+    content: |
+      ; Managed by wordpress-vps-blueprint
+      opcache.enable=1
+      opcache.memory_consumption={{ plan_capacity.php.opcache_mb }}
+      opcache.interned_strings_buffer=16
+      opcache.max_accelerated_files=20000
+      opcache.validate_permission=1
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Check php-fpm config
+    - Reload php-fpm

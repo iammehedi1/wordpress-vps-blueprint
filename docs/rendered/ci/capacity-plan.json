@@ -1,0 +1,67 @@
+{
+  "headroom_mb": 225,
+  "mariadb": {
+    "buffer_pool_mb": 1024,
+    "max_connections": 39,
+    "overhead_mb": 256
+  },
+  "memory_mb": 4096,
+  "php": {
+    "budget_mb": 1889,
+    "master_mb": 32,
+    "max_children_total": 19,
+    "opcache_mb": 128,
+    "pools": [
+      {
+        "limited_by": "memory",
+        "max_children": 4,
+        "name": "blog",
+        "pm": "ondemand",
+        "share_mb": 314,
+        "weight": 1,
+        "worker_mb": 64,
+        "worst_case_mb": 256
+      },
+      {
+        "limited_by": "memory",
+        "max_children": 7,
+        "max_spare_servers": 4,
+        "min_spare_servers": 1,
+        "name": "shop",
+        "pm": "dynamic",
+        "share_mb": 944,
+        "start_servers": 2,
+        "weight": 3,
+        "worker_mb": 128,
+        "worst_case_mb": 896
+      },
+      {
+        "limited_by": "memory",
+        "max_children": 4,
+        "name": "docs",
+        "pm": "ondemand",
+        "share_mb": 314,
+        "weight": 1,
+        "worker_mb": 64,
+        "worst_case_mb": 256
+      },
+      {
+        "limited_by": "memory",
+        "max_children": 4,
+        "name": "blogrestore",
+        "pm": "ondemand",
+        "share_mb": 314,
+        "weight": 1,
+        "worker_mb": 64,
+        "worst_case_mb": 256
+      }
+    ],
+    "worst_case_mb": 1664
+  },
+  "redis": {
+    "budget_mb": 255,
+    "maxmemory_mb": 204
+  },
+  "reserved_os_mb": 512,
+  "worst_case_total_mb": 3359
+}

@@ -1,15 +1,24 @@
 ---
-# One site per host in this first scope.
-wp_site_name: blog
-wp_site_server_name: blog.example.test
-wp_site_listen: "80"
-wp_site_db_name: blog
-wp_site_db_user: blog
-# The real value lives in vault.yml (ansible-vault encrypted, never committed).
-wp_site_db_password: "{{ vault_wp_site_db_password }}"
-# Seed the health-check row and upload fixture so backup and restore can be proven end to end.
-wp_site_seed: true
-wp_site_seed_value: synthetic-seed-record-v1
-# Only these addresses may request /health.php.
-wp_site_health_allow:
-  - 127.0.0.1
+# Two sites on one 4 GB host. Every name is a placeholder (example.test is reserved).
+# Passwords live in vault.yml (ansible-vault encrypted, never committed).
+wpb_letsencrypt_email: ops@example.test
+wpb_letsencrypt_staging: true   # set false once the staging certificates issue cleanly
+wpb_redis_admin_password: "{{ vault_wpb_redis_admin_password }}"
+wpb_fail2ban_ignoreip: []       # add your office or VPN egress address
+
+wp_sites:
+  - name: blog
+    server_name: blog.example.test
+    tls: true
+    seed: true
+    db_password: "{{ vault_wpb_sites.blog.db_password }}"
+    redis_password: "{{ vault_wpb_sites.blog.redis_password }}"
+  - name: shop
+    server_name: shop.example.test
+    tls: true
+    weight: 3          # three times blog's share of the PHP-FPM memory budget
+    worker_mb: 128     # measure: ps -o rss= -u shop | sort -n | tail
+    pm: dynamic
+    php_memory_limit_mb: 512
+    db_password: "{{ vault_wpb_sites.shop.db_password }}"
+    redis_password: "{{ vault_wpb_sites.shop.redis_password }}"

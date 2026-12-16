@@ -1,0 +1,43 @@
+---
+- name: Install certbot and the snakeoil certificate package
+  ansible.builtin.apt:
+    name:
+      - certbot
+      - ssl-cert
+    state: present
+
+- name: Create the shared ACME webroot (read-only to nginx)
+  ansible.builtin.file:
+    path: "{{ wpb_acme_webroot }}/.well-known/acme-challenge"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the directory for rendered certbot commands
+  ansible.builtin.file:
+    path: /etc/wp-blueprint/certbot
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Server-level TLS settings. Ubuntu's nginx.conf already sets ssl_protocols in http{},
+# so a second http-level copy would be a duplicate-directive error.
+- name: Install the TLS snippet (Mozilla intermediate profile)
+  ansible.builtin.copy:
+    dest: /etc/nginx/snippets/wpb-tls.conf
+    content: |
+      # Managed by wordpress-vps-blueprint
+      ssl_protocols TLSv1.2 TLSv1.3;
+      ssl_ciphers {{ tls_ciphers | join(':') }};
+      ssl_prefer_server_ciphers off;
+      ssl_session_timeout 1d;
+      ssl_session_cache shared:WPBSSL:10m;
+      ssl_session_tickets off;
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Check nginx config
+    - Reload nginx

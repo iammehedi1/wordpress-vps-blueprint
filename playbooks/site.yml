@@ -1,11 +1,22 @@
 ---
-- name: Provision a WordPress-ready host with one isolated site
+- name: Provision a WordPress host with isolated sites
   hosts: wordpress
   become: true
   roles:
-    - base
-    - mariadb
-    - php_fpm
-    - nginx
-    - backup
-    - site
+    - role: base
+    - role: plan
+    - role: firewall
+      when: wpb_firewall_enabled | bool
+    - role: ssh_hardening
+      when: wpb_ssh_hardening | bool
+    - role: unattended_upgrades
+      when: wpb_unattended_upgrades | bool
+    - role: mariadb
+    - role: redis
+    - role: php_fpm
+    - role: nginx
+    - role: tls
+    - role: backup
+    - role: sites
+    - role: fail2ban
+      when: wpb_fail2ban_enabled | bool

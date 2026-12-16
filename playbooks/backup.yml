@@ -1,31 +1,45 @@
 ---
-- name: Back up one blueprint site and fetch the set to the controller
+# Usage: ansible-playbook playbooks/backup.yml [-e backup_sites=blog,shop]
+# Default: every site in wp_sites. Sets land in backups/<host>/<site>/<stamp>/ on the controller.
+- name: Back up blueprint sites and fetch each set to the controller
   hosts: wordpress
   become: true
   vars:
     backup_fetch_dir: "{{ playbook_dir }}/../backups"
+    backup_sites: "{{ wp_sites | map(attribute='name') | list }}"
+    backup_site_list: "{{ backup_sites.split(',') if backup_sites is string else backup_sites }}"
     backup_files:
       - db.sql.gz
       - uploads.tar.gz
       - manifest.txt
       - SHA256SUMS
   tasks:
-    - name: Run the scoped backup (DB dump + uploads tarball + checksums)
-      ansible.builtin.command: "/usr/local/sbin/wpb-backup {{ wp_site_name }}"
+    - name: Only back up sites this host has
+      ansible.builtin.assert:
+        that: backup_site_list | difference(wp_sites | map(attribute='name')) | length == 0
+        fail_msg: "Unknown site(s): {{ backup_site_list | difference(wp_sites | map(attribute='name')) | join(', ') }}"
+        quiet: true
+
+    - name: Run the scoped backup (DB dump + uploads tarball + checksums, keep the newest wpb_backup_keep)
+      ansible.builtin.command: "/usr/local/sbin/wpb-backup {{ item }} {{ wpb_backup_keep }}"
       register: backup_run
       changed_when: true
+      loop: "{{ backup_site_list }}"
 
-    - name: Record the backup directory
-      ansible.builtin.set_fact:
-        backup_dir: "{{ backup_run.stdout_lines | last }}"
-
-    - name: Fetch the backup set to the controller
+    - name: Fetch every backup set to the controller
       ansible.builtin.fetch:
-        src: "{{ backup_dir }}/{{ item }}"
-        dest: "{{ backup_fetch_dir }}/{{ inventory_hostname }}/{{ backup_dir | basename }}/"
+        src: "{{ item.0.stdout_lines | last }}/{{ item.1 }}"
+        dest: "{{ backup_fetch_dir }}/{{ inventory_hostname }}/{{ item.0.item }}/{{ item.0.stdout_lines | last | basename }}/"
         flat: true
-      loop: "{{ backup_files }}"
+      loop: "{{ backup_run.results | product(backup_files) | list }}"
+      loop_control:
+        label: "{{ item.0.item }}/{{ item.1 }}"
 
-    - name: Show where the set landed
+    - name: Show where the sets landed
       ansible.builtin.debug:
-        msg: "host: {{ backup_dir }} controller: {{ backup_fetch_dir }}/{{ inventory_hostname }}/{{ backup_dir | basename }}"
+        msg: >-
+          {{ item.item }}: host {{ item.stdout_lines | last }} ->
+          controller backups/{{ inventory_hostname }}/{{ item.item }}/{{ item.stdout_lines | last | basename }}
+      loop: "{{ backup_run.results }}"
+      loop_control:
+        label: "{{ item.item }}"

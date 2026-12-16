@@ -1,0 +1,29 @@
+# Managed by wordpress-vps-blueprint
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1{% for ip in wpb_fail2ban_ignoreip %} {{ ip }}{% endfor %}
+
+bantime = {{ wpb_fail2ban_bantime }}
+findtime = {{ wpb_fail2ban_findtime }}
+banaction = {{ 'ufw' if wpb_firewall_enabled | bool else 'nftables-multiport' }}
+banaction_allports = {{ 'ufw' if wpb_firewall_enabled | bool else 'nftables-allports' }}
+
+[sshd]
+enabled = true
+backend = systemd
+port = {{ wpb_ssh_port }}
+
+[wpb-wordpress-login]
+enabled = true
+filter = wpb-wordpress-login
+port = {{ wpb_http_port }},{{ wpb_https_port }}
+maxretry = {{ wpb_fail2ban_wplogin_maxretry }}
+backend = auto
+logpath = {{ plan_sites | map(attribute='name') | map('regex_replace', '^(.*)$', '/var/log/nginx/\\1.access.log') | join('\n          ') }}
+
+[wpb-xmlrpc]
+enabled = true
+filter = wpb-xmlrpc
+port = {{ wpb_http_port }},{{ wpb_https_port }}
+maxretry = {{ wpb_fail2ban_xmlrpc_maxretry }}
+backend = auto
+logpath = {{ plan_sites | map(attribute='name') | map('regex_replace', '^(.*)$', '/var/log/nginx/\\1.access.log') | join('\n          ') }}

@@ -1,0 +1,10 @@
+---
+# Fake values for rendering the example inventory in CI (playbooks/render.yml). Not secrets.
+vault_wpb_redis_admin_password: renderonlyredisadminfixture0000
+vault_wpb_sites:
+  blog:
+    db_password: renderonlyblogdbfixture0000
+    redis_password: renderonlyblogredisfixture0000
+  shop:
+    db_password: renderonlyshopdbfixture0000
+    redis_password: renderonlyshopredisfixture0000

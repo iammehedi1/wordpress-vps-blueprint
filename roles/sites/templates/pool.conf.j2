@@ -1,33 +1,53 @@
-; Managed by wordpress-vps-blueprint. Mode 0600 root: it carries the DB password.
-[{{ wp_site_name }}]
-user = {{ wp_site_user }}
-group = {{ wp_site_group }}
+; Managed by wordpress-vps-blueprint. Mode 0600 root: it carries the DB and Redis passwords.
+; Sized by the capacity plan: {{ sites_pool.share_mb }} MB share / {{ sites_pool.worker_mb }} MB per worker
+; = {{ sites_pool.max_children }} children (limited by {{ sites_pool.limited_by }}).
+[{{ site.name }}]
+user = {{ site.user }}
+group = {{ site.user }}
 
-listen = {{ wp_site_fpm_socket }}
+listen = {{ sites_socket }}
 listen.owner = www-data
 listen.group = www-data
 listen.mode = 0660
 
-pm = ondemand
-pm.max_children = 5
+pm = {{ sites_pool.pm }}
+pm.max_children = {{ sites_pool.max_children }}
+{% if sites_pool.pm == 'dynamic' %}
+pm.start_servers = {{ sites_pool.start_servers }}
+pm.min_spare_servers = {{ sites_pool.min_spare_servers }}
+pm.max_spare_servers = {{ sites_pool.max_spare_servers }}
+{% elif sites_pool.pm == 'ondemand' %}
 pm.process_idle_timeout = 30s
+{% endif %}
 pm.max_requests = 500
+pm.status_path = /fpm-status
+ping.path = /fpm-ping
+
+request_terminate_timeout = {{ site.request_terminate_timeout_s }}s
+request_slowlog_timeout = {{ site.slowlog_timeout_s }}s
+slowlog = /var/log/php-fpm/{{ site.name }}.slow.log
 
 chdir = /
 catch_workers_output = yes
 security.limit_extensions = .php
 
 clear_env = yes
-env[WPB_SITE] = {{ wp_site_name }}
+env[WPB_SITE] = {{ site.name }}
 env[WPB_DB_HOST] = localhost
-env[WPB_DB_NAME] = {{ wp_site_db_name }}
-env[WPB_DB_USER] = {{ wp_site_db_user }}
-env[WPB_DB_PASSWORD] = {{ wp_site_db_password }}
+env[WPB_DB_NAME] = {{ site.db_name }}
+env[WPB_DB_USER] = {{ site.db_user }}
+env[WPB_DB_PASSWORD] = {{ site.db_password }}
+env[WPB_REDIS_HOST] = 127.0.0.1
+env[WPB_REDIS_PORT] = {{ wpb_redis_port }}
+env[WPB_REDIS_USER] = {{ site.name }}
+env[WPB_REDIS_PASSWORD] = {{ site.redis_password }}
+env[WPB_REDIS_PREFIX] = {{ site.redis_prefix }}
 
-php_admin_value[open_basedir] = {{ wp_site_root }}/public/:{{ wp_site_root }}/tmp/
-php_admin_value[upload_tmp_dir] = {{ wp_site_root }}/tmp
-php_admin_value[sys_temp_dir] = {{ wp_site_root }}/tmp
-php_admin_value[session.save_path] = {{ wp_site_root }}/tmp
+php_admin_value[memory_limit] = {{ site.php_memory_limit_mb }}M
+php_admin_value[open_basedir] = {{ sites_root }}/public/:{{ sites_root }}/tmp/
+php_admin_value[upload_tmp_dir] = {{ sites_root }}/tmp
+php_admin_value[sys_temp_dir] = {{ sites_root }}/tmp
+php_admin_value[session.save_path] = {{ sites_root }}/tmp
 php_admin_value[disable_functions] = exec,passthru,shell_exec,system,proc_open,popen,pcntl_exec
 php_admin_flag[allow_url_include] = off
 php_admin_flag[log_errors] = on

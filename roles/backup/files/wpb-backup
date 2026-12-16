@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Scoped backup of one blueprint site: database dump + wp-content/uploads tarball, with SHA-256 checksums.
-# Usage: wpb-backup <site>    Prints the backup directory on the last line of stdout.
+# Usage: wpb-backup <site> [keep]   Prints the backup directory on the last line of stdout.
+# keep (default 7): after a successful backup, delete older sets so only the newest <keep> remain.
+# pre-restore-* safety snapshots are never pruned.
 set -euo pipefail
 umask 077
 
 die() { echo "wpb-backup: $*" >&2; exit 1; }
 
-[[ $# -eq 1 ]] || { echo "usage: wpb-backup <site>" >&2; exit 64; }
+[[ $# -eq 1 || $# -eq 2 ]] || { echo "usage: wpb-backup <site> [keep]" >&2; exit 64; }
 site=$1
+keep=${2:-7}
+[[ $keep =~ ^[1-9][0-9]{0,2}$ ]] || die "keep must be 1-999"
 [[ $site =~ ^[a-z][a-z0-9]{2,15}$ ]] || die "invalid site name"
 [[ $EUID -eq 0 ]] || die "run as root"
 
@@ -33,4 +37,13 @@ scope=database,wp-content/uploads
 MANIFEST
 
 (cd "$out" && sha256sum db.sql.gz uploads.tar.gz manifest.txt > SHA256SUMS)
+
+# Retention: only directories named like a stamp; sorted names are chronological.
+mapfile -t sets < <(find "$WPB_BACKUP_ROOT/$site" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
+  -regex '.*/[0-9]{8}T[0-9]{6}Z' -printf '%f\n' | sort)
+excess=$(( ${#sets[@]} - keep ))
+for (( i = 0; i < excess; i++ )); do
+  rm -rf -- "${WPB_BACKUP_ROOT:?}/$site/${sets[$i]}"
+  echo "pruned ${sets[$i]}" >&2
+done
 echo "$out"

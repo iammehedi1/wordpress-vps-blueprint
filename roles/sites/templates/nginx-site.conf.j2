@@ -1,13 +1,23 @@
-# Managed by wordpress-vps-blueprint
-server {
-    listen {{ wp_site_listen }};
-    server_name {{ wp_site_server_name }};
-    root {{ wp_site_root }}/public;
+# Managed by wordpress-vps-blueprint. Site: {{ site.name }}
+{% set ssl_cert = sites_le_cert if sites_cert_source == 'letsencrypt' else '/etc/ssl/certs/ssl-cert-snakeoil.pem' %}
+{% set ssl_key = ('/etc/letsencrypt/live/' ~ site.server_name ~ '/privkey.pem') if sites_cert_source == 'letsencrypt' else '/etc/ssl/private/ssl-cert-snakeoil.key' %}
+{% set hsts = site.tls and sites_cert_source == 'letsencrypt' and not wpb_letsencrypt_staging | bool %}
+{% if site.cache %}
+fastcgi_cache_path /var/cache/nginx/wpb/{{ site.name }} levels=1:2 keys_zone=wpb_{{ site.name }}:16m
+                   max_size={{ wpb_fastcgi_cache_max_size }} inactive=60m use_temp_path=off;
+{% endif %}
+{% macro app(hsts) %}
+    root {{ sites_root }}/public;
     index index.php;
+    access_log /var/log/nginx/{{ site.name }}.access.log wpb;
+    error_log /var/log/nginx/{{ site.name }}.error.log;
+    client_max_body_size 64m;
 
-    access_log /var/log/nginx/{{ wp_site_name }}.access.log;
-    error_log /var/log/nginx/{{ wp_site_name }}.error.log;
-    client_max_body_size 16m;
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ wpb_acme_webroot }};
+        default_type text/plain;
+        try_files $uri =404;
+    }
 
     # Dotfiles (including restore staging dirs) are never served.
     location ~ /\. {
@@ -15,17 +25,45 @@ server {
     }
 
     # Writable directories never execute PHP.
-    location ~* ^/wp-content/(uploads|cache)/.*\.(php|phtml|phar)$ {
+    location ~* ^/wp-content/(uploads|cache)/.*\.(php\d?|phtml|phar)$ {
+        deny all;
+    }
+
+    location ~* ^/(wp-config\.php|readme\.html|license\.txt)$ {
         deny all;
     }
 
     location = /health.php {
-{% for addr in wp_site_health_allow %}
+{% for addr in wpb_health_allow %}
         allow {{ addr }};
 {% endfor %}
         deny all;
-        include snippets/fastcgi-php.conf;
-        fastcgi_pass unix:{{ wp_site_fpm_socket }};
+        include snippets/wpb-php.conf;
+        fastcgi_pass unix:{{ sites_socket }};
+    }
+
+    location ~ ^/fpm-(status|ping)$ {
+{% for addr in wpb_health_allow %}
+        allow {{ addr }};
+{% endfor %}
+        deny all;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param SCRIPT_NAME $fastcgi_script_name;
+        fastcgi_pass unix:{{ sites_socket }};
+    }
+
+    # Brute-force brake in front of fail2ban: 429 past the burst, and fail2ban counts the 429s.
+    location = /wp-login.php {
+        limit_req zone=wpb_login burst={{ wpb_login_burst }} nodelay;
+        include snippets/wpb-php.conf;
+        fastcgi_pass unix:{{ sites_socket }};
+    }
+
+    location ~* \.(?:css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|woff2?)$ {
+        expires 30d;
+        access_log off;
+        try_files $uri =404;
     }
 
     location / {
@@ -33,7 +71,51 @@ server {
     }
 
     location ~ \.php$ {
-        include snippets/fastcgi-php.conf;
-        fastcgi_pass unix:{{ wp_site_fpm_socket }};
+        include snippets/wpb-php.conf;
+        fastcgi_pass unix:{{ sites_socket }};
+{% if site.cache %}
+        fastcgi_cache wpb_{{ site.name }};
+        fastcgi_cache_key "$scheme$request_method$host$request_uri";
+        fastcgi_cache_valid 200 301 302 {{ wpb_fastcgi_cache_valid }};
+        fastcgi_cache_lock on;
+        fastcgi_cache_use_stale error timeout updating invalid_header http_500 http_503;
+        fastcgi_cache_background_update on;
+        fastcgi_cache_bypass $wpb_skip_method$wpb_skip_query$wpb_skip_uri$wpb_skip_cookie;
+        fastcgi_no_cache $wpb_skip_method$wpb_skip_query$wpb_skip_uri$wpb_skip_cookie;
+        add_header X-WPB-Cache $upstream_cache_status always;
+        add_header X-WPB-Cache-Skip "$wpb_skip_method$wpb_skip_query$wpb_skip_uri$wpb_skip_cookie" always;
+{% if hsts %}
+        # add_header in a location replaces the server-level ones, so HSTS is repeated here.
+        add_header Strict-Transport-Security "max-age=31536000" always;
+{% endif %}
+{% endif %}
     }
+{% endmacro %}
+
+server {
+    listen {{ wpb_http_port }};
+    server_name {{ site.server_name }};
+{% if site.tls %}
+    access_log /var/log/nginx/{{ site.name }}.access.log wpb;
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ wpb_acme_webroot }};
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / {
+        return 301 https://$host{{ '' if wpb_https_port | int == 443 else ':' ~ wpb_https_port }}$request_uri;
+    }
+}
+
+server {
+    listen {{ wpb_https_port }} ssl http2;
+    server_name {{ site.server_name }};
+    ssl_certificate {{ ssl_cert }};
+    ssl_certificate_key {{ ssl_key }};
+    include snippets/wpb-tls.conf;
+{% if hsts %}
+    add_header Strict-Transport-Security "max-age=31536000" always;
+{% endif %}
+{% endif %}
+    {{ app(hsts) | trim }}
 }

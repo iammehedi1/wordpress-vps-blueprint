@@ -7,7 +7,9 @@
       - python3-pymysql
     state: present
 
-- name: Bind MariaDB to loopback and disable LOCAL INFILE
+# Buffer pool and max_connections come from the capacity plan: every PHP-FPM worker may hold
+# one connection, so max_connections = sum of pm.max_children + headroom.
+- name: Bind MariaDB to loopback, disable LOCAL INFILE, size it from the plan
   ansible.builtin.copy:
     dest: /etc/mysql/mariadb.conf.d/60-blueprint.cnf
     content: |
@@ -15,6 +17,8 @@
       [mysqld]
       bind-address = 127.0.0.1
       local-infile = 0
+      innodb_buffer_pool_size = {{ plan_capacity.mariadb.buffer_pool_mb }}M
+      max_connections = {{ plan_capacity.mariadb.max_connections }}
     owner: root
     group: root
     mode: "0644"

@@ -1,5 +1,59 @@
 ---
-# Values shared by several roles. Override in inventory if needed.
+# Defaults shared by the roles. Override per inventory (group_vars/host_vars). See README "Variables".
+
 php_version: "8.3"
 mariadb_socket: /run/mysqld/mysqld.sock
 wp_backup_root: /var/backups/wp-blueprint
+wpb_backup_keep: 7
+
+# Capacity plan input. Defaults to the host's RAM; pin it to make the plan reproducible.
+wpb_memory_mb: "{{ ansible_facts['memtotal_mb'] }}"
+wpb_plan_knobs: {}
+# Merged into every wp_sites item before validation (see roles/plan/filter_plugins/wpb_plan.py SITE_DEFAULTS).
+wpb_site_defaults: {}
+
+wpb_http_port: 80
+wpb_https_port: 443
+
+# Firewall (UFW): default deny incoming; SSH is rate-limited, HTTP/HTTPS allowed.
+wpb_firewall_enabled: true
+wpb_ssh_port: 22
+wpb_firewall_extra_tcp: []
+
+# fail2ban jails for sshd, wp-login.php and xmlrpc.php.
+wpb_fail2ban_enabled: true
+wpb_fail2ban_ignoreip: []
+wpb_fail2ban_bantime: 1h
+wpb_fail2ban_findtime: 10m
+wpb_fail2ban_wplogin_maxretry: 6
+wpb_fail2ban_xmlrpc_maxretry: 3
+
+# SSH daemon drop-in. The lockout check refuses to disable passwords unless the
+# Ansible user has an authorized_keys file.
+wpb_ssh_hardening: true
+wpb_ssh_permit_root_login: "no"
+wpb_ssh_allow_groups: []
+wpb_ssh_lockout_check: true
+
+wpb_unattended_upgrades: true
+wpb_unattended_reboot: false
+wpb_unattended_reboot_time: "04:30"
+
+# One Redis instance, one ACL user per site restricted to its own key prefix.
+wpb_redis_port: 6379
+wpb_redis_maxmemory_policy: allkeys-lru
+
+# TLS. Sites with tls: true get a 443 server block. With wpb_tls_issue: false (CI),
+# certbot is installed and its command written out but never run; nginx uses the snakeoil cert.
+wpb_tls_issue: true
+wpb_letsencrypt_staging: true
+wpb_letsencrypt_email: ""
+wpb_acme_webroot: /var/www/acme
+
+# nginx
+wpb_fastcgi_cache_valid: 10m
+wpb_fastcgi_cache_max_size: 512m
+wpb_login_rate: 10r/m
+wpb_login_burst: 5
+wpb_health_allow:
+  - 127.0.0.1

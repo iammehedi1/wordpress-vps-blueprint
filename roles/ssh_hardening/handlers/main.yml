@@ -1,0 +1,5 @@
+---
+# Ubuntu 24.04 socket-activates sshd; try-reload-or-restart is a no-op when ssh.service is not running.
+- name: Reload ssh
+  ansible.builtin.command: systemctl try-reload-or-restart ssh.service  # noqa: command-instead-of-module
+  changed_when: true

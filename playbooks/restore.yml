@@ -1,22 +1,27 @@
 ---
 # Usage:
-#   ansible-playbook playbooks/restore.yml --limit <host> \
-#     -e restore_from_local=backups/<host>/<stamp> -e restore_confirm=<target wp_site_name>
+#   ansible-playbook playbooks/restore.yml --limit <host> -e restore_site=<target site> \
+#     -e restore_from_local=backups/<host>/<source site>/<stamp> -e restore_confirm=<target site>
+# The source set may come from another site: it restores into the target's own DB and user.
 - name: Restore a fetched backup set into a blueprint site
   hosts: wordpress
   become: true
   vars:
+    restore_site: ""
     restore_from_local: ""
     restore_confirm: ""
     restore_src: "{{ restore_from_local | regex_replace('/+$', '') }}"
-    restore_stage: "{{ wp_backup_root }}/{{ wp_site_name }}/incoming-{{ restore_src | basename }}"
+    restore_stage: "{{ wp_backup_root }}/{{ restore_site }}/incoming-{{ restore_src | basename }}"
   tasks:
     - name: Require an explicit source and confirmation of the target site
       ansible.builtin.assert:
         that:
+          - restore_site in (wp_sites | map(attribute='name'))
           - restore_from_local | length > 0
-          - restore_confirm == wp_site_name
-        fail_msg: "Pass -e restore_from_local=<fetched backup dir> -e restore_confirm={{ wp_site_name }}"
+          - restore_confirm == restore_site
+        fail_msg: >-
+          Pass -e restore_site=<one of {{ wp_sites | map(attribute='name') | join(', ') }}>
+          -e restore_from_local=<fetched set> -e restore_confirm=<same site>
         quiet: true
 
     - name: Check the backup set exists on the controller
@@ -43,7 +48,7 @@
 
     - name: Verify checksums and restore into the target site
       ansible.builtin.command: >-
-        /usr/local/sbin/wpb-restore {{ restore_stage }} {{ wp_site_name }}
+        /usr/local/sbin/wpb-restore {{ restore_stage }} {{ restore_site }}
       register: restore_run
       changed_when: true
 

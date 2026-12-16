@@ -1,0 +1,35 @@
+---
+- name: Install fail2ban (python3-systemd for the sshd journal backend)
+  ansible.builtin.apt:
+    name:
+      - fail2ban
+      - python3-systemd
+      - "{{ 'ufw' if wpb_firewall_enabled | bool else 'nftables' }}"
+    state: present
+
+- name: Install the WordPress filters
+  ansible.builtin.copy:
+    src: "{{ item }}.conf"
+    dest: "/etc/fail2ban/filter.d/{{ item }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - wpb-wordpress-login
+    - wpb-xmlrpc
+  notify: Restart fail2ban
+
+- name: Install the jails (sshd, wp-login.php, xmlrpc.php)
+  ansible.builtin.template:
+    src: wpb.local.j2
+    dest: /etc/fail2ban/jail.d/wpb.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
+- name: Start and enable fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true

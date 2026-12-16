@@ -1,0 +1,55 @@
+---
+# Renders every config the blueprint would install, on the controller only (no SSH, no changes on hosts).
+# Review a change before applying it:
+#   ansible-playbook playbooks/render.yml --ask-vault-pass -e wpb_memory_mb=4096
+# (no facts are gathered, so pass the host's RAM unless the inventory pins it)
+# CI renders the CI inventory with the fake secrets in tests/fixtures/render-secrets and diffs the
+# result against docs/rendered/, so a template change shows up as a reviewable diff.
+# Output: .tmp/render/<host>/
+- name: Render blueprint templates for review
+  hosts: wordpress
+  gather_facts: false
+  vars:
+    render_out: "{{ playbook_dir }}/../.tmp/render/{{ inventory_hostname }}"
+    roles_dir: "{{ playbook_dir }}/../roles"
+  tasks:
+    - name: Normalize sites and compute the plan
+      ansible.builtin.set_fact:
+        plan_sites: "{{ wp_sites | wpb_normalize_sites(wpb_site_defaults) }}"
+        plan_capacity: "{{ wp_sites | wpb_normalize_sites(wpb_site_defaults) | wpb_capacity_plan(wpb_memory_mb | int, wpb_plan_knobs) }}"
+
+    - name: Create the output tree
+      ansible.builtin.file:
+        path: "{{ render_out }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [nginx, php-fpm, redis, fail2ban, certbot]
+      delegate_to: localhost
+
+    - name: Write the plan
+      ansible.builtin.copy:
+        content: "{{ plan_capacity | to_nice_json(indent=2) }}\n"
+        dest: "{{ render_out }}/capacity-plan.json"
+        mode: "0644"
+      delegate_to: localhost
+
+    - name: Render host-wide templates
+      ansible.builtin.template:
+        src: "{{ roles_dir }}/{{ item.src }}"
+        dest: "{{ render_out }}/{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {src: nginx/templates/wpb-http.conf.j2, dest: nginx/conf.d-wpb-http.conf}
+        - {src: nginx/templates/wpb-cache-maps.conf.j2, dest: nginx/conf.d-wpb-cache-maps.conf}
+        - {src: sites/templates/default-server.conf.j2, dest: nginx/000-wpb-default.conf}
+        - {src: redis/templates/wpb.conf.j2, dest: redis/wpb.conf}
+        - {src: redis/templates/users.acl.j2, dest: redis/users.acl}
+        - {src: fail2ban/templates/wpb.local.j2, dest: fail2ban/jail-wpb.local}
+      delegate_to: localhost
+
+    - name: Render per-site templates
+      ansible.builtin.include_tasks: tasks/render-site.yml
+      loop: "{{ plan_sites }}"
+      loop_control:
+        loop_var: site
+        label: "{{ site.name }}"

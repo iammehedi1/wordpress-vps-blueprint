@@ -1,7 +1,12 @@
 ---
-# Copy to vault.yml, set a real value, then encrypt it:
-#   cp vault.yml.example vault.yml
-#   ansible-vault encrypt vault.yml
-# vault.yml is gitignored. Use letters and digits only, 16+ characters
-# (for example: openssl rand -hex 24).
-vault_wp_site_db_password: CHANGE_ME
+# Copy to vault.yml, set real values, then encrypt it:
+#   cp vault.yml.example vault.yml && ansible-vault encrypt vault.yml
+# vault.yml is gitignored. Letters and digits only, 16+ characters (openssl rand -hex 24).
+vault_wpb_redis_admin_password: CHANGE_ME
+vault_wpb_sites:
+  blog:
+    db_password: CHANGE_ME
+    redis_password: CHANGE_ME
+  shop:
+    db_password: CHANGE_ME
+    redis_password: CHANGE_ME

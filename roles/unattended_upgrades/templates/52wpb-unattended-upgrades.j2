@@ -1,0 +1,10 @@
+// Managed by wordpress-vps-blueprint. Loaded after 50unattended-upgrades, so these values win.
+Unattended-Upgrade::Allowed-Origins {
+        "${distro_id}:${distro_codename}-security";
+        "${distro_id}ESMApps:${distro_codename}-apps-security";
+        "${distro_id}ESM:${distro_codename}-infra-security";
+};
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "{{ wpb_unattended_reboot | bool | lower }}";
+Unattended-Upgrade::Automatic-Reboot-Time "{{ wpb_unattended_reboot_time }}";

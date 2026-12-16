@@ -12,18 +12,38 @@
     - Check nginx config
     - Reload nginx
 
-- name: Install nginx hardening defaults
-  ansible.builtin.copy:
-    dest: /etc/nginx/conf.d/blueprint-hardening.conf
-    content: |
-      # Managed by wordpress-vps-blueprint
-      server_tokens off;
+- name: Install http-level settings (log format, cache bypass maps, login rate limit)
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/nginx/conf.d/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - wpb-http.conf
+    - wpb-cache-maps.conf
+  notify:
+    - Check nginx config
+    - Reload nginx
+
+- name: Install the shared PHP location snippet
+  ansible.builtin.template:
+    src: wpb-php.conf.j2
+    dest: /etc/nginx/snippets/wpb-php.conf
     owner: root
     group: root
     mode: "0644"
   notify:
     - Check nginx config
     - Reload nginx
+
+- name: Create the fastcgi cache root (nginx workers only)
+  ansible.builtin.file:
+    path: /var/cache/nginx/wpb
+    state: directory
+    owner: www-data
+    group: root
+    mode: "0700"
 
 - name: Start and enable nginx
   ansible.builtin.service:

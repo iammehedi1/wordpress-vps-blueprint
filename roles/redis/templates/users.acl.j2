@@ -1,0 +1,5 @@
+user default off resetkeys resetchannels -@all
+user wpb-admin on #{{ wpb_redis_admin_password | hash('sha256') }} ~* &* +@all
+{% for s in plan_sites %}
+user {{ s.name }} on #{{ s.redis_password | hash('sha256') }} resetkeys ~{{ s.redis_prefix }}* resetchannels &{{ s.redis_prefix }}* +@all -@dangerous
+{% endfor %}

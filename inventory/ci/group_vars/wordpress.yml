@@ -1,0 +1,49 @@
+---
+# CI values. Secrets are random per run: the password lookup writes them to .tmp/ci-secrets/
+# (gitignored) on the first use and reads the same file afterwards, so re-runs stay idempotent.
+wpb_secret_dir: "{{ inventory_dir }}/../../.tmp/ci-secrets"
+wpb_pw: "chars=ascii_letters,digits length=32"
+
+# Pin the plan to a 4 GB VPS so it is the same on every run (the runner VM has 16 GB).
+wpb_memory_mb: 4096
+# Loopback-friendly ports inside the blueprint's 10600-10699 range.
+wpb_http_port: 10680
+wpb_https_port: 10643
+wpb_redis_port: 10679
+# CI never contacts Let's Encrypt: certbot is installed and the command is written, nginx uses snakeoil.
+wpb_tls_issue: false
+wpb_letsencrypt_email: ops@example.test
+
+wpb_redis_admin_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/redis-admin ' ~ wpb_pw) }}"
+
+wp_sites:
+  - name: blog
+    server_name: blog.example.test
+    tls: true
+    seed: true
+    seed_value: synthetic-seed-record-v1
+    db_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/blog-db ' ~ wpb_pw) }}"
+    redis_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/blog-redis ' ~ wpb_pw) }}"
+  - name: shop
+    server_name: shop.example.test
+    tls: true
+    seed: true
+    seed_value: synthetic-seed-shop-v1
+    weight: 3
+    worker_mb: 128
+    pm: dynamic
+    php_memory_limit_mb: 512
+    db_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/shop-db ' ~ wpb_pw) }}"
+    redis_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/shop-redis ' ~ wpb_pw) }}"
+  - name: docs
+    server_name: docs.example.test
+    seed: true
+    seed_value: synthetic-seed-docs-v1
+    db_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/docs-db ' ~ wpb_pw) }}"
+    redis_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/docs-redis ' ~ wpb_pw) }}"
+  # Starts empty: its record and fixture must arrive through the restore drill.
+  - name: blogrestore
+    server_name: restore.example.test
+    cache: false
+    db_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/blogrestore-db ' ~ wpb_pw) }}"
+    redis_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/blogrestore-redis ' ~ wpb_pw) }}"

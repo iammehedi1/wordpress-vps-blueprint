@@ -1,0 +1,20 @@
+---
+- name: "Per-site facts ({{ site.name }})"
+  ansible.builtin.set_fact:
+    sites_root: "/srv/www/{{ site.name }}"
+    sites_socket: "/run/php/php{{ php_version }}-fpm-{{ site.name }}.sock"
+    sites_pool: "{{ plan_capacity.php.pools | selectattr('name', 'equalto', site.name) | first }}"
+    sites_le_cert: "/etc/letsencrypt/live/{{ site.server_name }}/fullchain.pem"
+    sites_cert_source: snakeoil
+
+- name: "Render site templates ({{ site.name }})"
+  ansible.builtin.template:
+    src: "{{ roles_dir }}/sites/templates/{{ item.src }}"
+    dest: "{{ render_out }}/{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - {src: nginx-site.conf.j2, dest: "nginx/{{ site.name }}.conf"}
+    - {src: pool.conf.j2, dest: "php-fpm/{{ site.name }}.conf"}
+    - {src: certbot.sh.j2, dest: "certbot/{{ site.name }}.sh"}
+  when: item.src != 'certbot.sh.j2' or site.tls
+  delegate_to: localhost

@@ -1,0 +1,238 @@
+---
+# One site. Called by main.yml with loop_var "site" (a normalized wp_sites item).
+- name: "Derive paths and the pool plan for {{ site.name }}"
+  ansible.builtin.set_fact:
+    sites_root: "/srv/www/{{ site.name }}"
+    sites_socket: "/run/php/php{{ php_version }}-fpm-{{ site.name }}.sock"
+    sites_pool: "{{ plan_capacity.php.pools | selectattr('name', 'equalto', site.name) | first }}"
+    sites_le_cert: "/etc/letsencrypt/live/{{ site.server_name }}/fullchain.pem"
+
+- name: "Create the site group ({{ site.name }})"
+  ansible.builtin.group:
+    name: "{{ site.user }}"
+    system: true
+
+- name: "Create the site user, no login shell ({{ site.name }})"
+  ansible.builtin.user:
+    name: "{{ site.user }}"
+    group: "{{ site.user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ sites_root }}"
+    create_home: false
+
+- name: "Let nginx read static files through the site group ({{ site.name }})"
+  ansible.builtin.user:
+    name: www-data
+    groups: "{{ site.user }}"
+    append: true
+  notify: Reload nginx
+
+# Code is root-owned and only group-readable: the pool (site user) and nginx can read it, nobody but root can change it.
+- name: "Create read-only code directories ({{ site.name }})"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ site.user }}"
+    mode: "0750"
+  loop:
+    - "{{ sites_root }}"
+    - "{{ sites_root }}/public"
+    - "{{ sites_root }}/public/wp-content"
+
+# Only uploads and cache are writable, and only by the site user (setgid keeps the group for nginx).
+- name: "Create writable directories owned by the site user ({{ site.name }})"
+  ansible.builtin.file:
+    path: "{{ sites_root }}/public/wp-content/{{ item }}"
+    state: directory
+    owner: "{{ site.user }}"
+    group: "{{ site.user }}"
+    mode: "2750"
+  loop:
+    - uploads
+    - cache
+
+- name: "Create the private PHP temp directory ({{ site.name }})"
+  ansible.builtin.file:
+    path: "{{ sites_root }}/tmp"
+    state: directory
+    owner: "{{ site.user }}"
+    group: "{{ site.user }}"
+    mode: "0700"
+
+- name: "Install the health-check site code, read-only to the pool ({{ site.name }})"
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ sites_root }}/public/{{ item }}"
+    owner: root
+    group: "{{ site.user }}"
+    mode: "0640"
+  loop:
+    - index.php
+    - health.php
+
+- name: "Seed the upload fixture ({{ site.name }})"
+  when: site.seed | bool
+  block:
+    - name: "Create the fixture directory in uploads ({{ site.name }})"
+      ansible.builtin.file:
+        path: "{{ sites_root }}/public/wp-content/uploads/fixture"
+        state: directory
+        owner: "{{ site.user }}"
+        group: "{{ site.user }}"
+        mode: "2750"
+
+    - name: "Copy the known fixture file ({{ site.name }})"
+      ansible.builtin.copy:
+        src: fixture/seed.txt
+        dest: "{{ sites_root }}/public/wp-content/uploads/fixture/seed.txt"
+        owner: "{{ site.user }}"
+        group: "{{ site.user }}"
+        mode: "0640"
+
+- name: "Create the site database ({{ site.name }})"
+  ansible.mysql.mysql_db:
+    name: "{{ site.db_name }}"
+    encoding: utf8mb4
+    collation: utf8mb4_unicode_ci
+    state: present
+    login_unix_socket: "{{ mariadb_socket }}"
+
+- name: "Create the database user, limited to its own database ({{ site.name }})"
+  ansible.mysql.mysql_user:
+    name: "{{ site.db_user }}"
+    host: localhost
+    password: "{{ site.db_password }}"
+    priv: "{{ site.db_name }}.*:SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,DROP"
+    state: present
+    login_unix_socket: "{{ mariadb_socket }}"
+  no_log: true
+
+- name: "Seed the health-check record ({{ site.name }})"
+  when: site.seed | bool
+  block:
+    - name: "Check whether the health_fixture table exists ({{ site.name }})"
+      ansible.mysql.mysql_query:
+        login_db: "{{ site.db_name }}"
+        login_unix_socket: "{{ mariadb_socket }}"
+        query: >-
+          SELECT COUNT(*) AS n FROM information_schema.tables
+          WHERE table_schema = %(db)s AND table_name = 'health_fixture'
+        named_args:
+          db: "{{ site.db_name }}"
+      register: sites_fixture_table
+
+    - name: "Create and seed the health_fixture table ({{ site.name }})"
+      ansible.mysql.mysql_query:
+        login_db: "{{ site.db_name }}"
+        login_unix_socket: "{{ mariadb_socket }}"
+        query:
+          - >-
+            CREATE TABLE health_fixture (
+              id INT PRIMARY KEY,
+              label VARCHAR(64) NOT NULL,
+              value VARCHAR(255) NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+          - INSERT INTO health_fixture (id, label, value) VALUES (1, 'seed-record', %(value)s)
+        named_args:
+          value: "{{ site.seed_value | default('synthetic-seed-record-v1') }}"
+      when: sites_fixture_table.query_result[0][0]['n'] | int == 0
+
+- name: "Write the root-only site config used by wpb-backup and wpb-restore ({{ site.name }})"
+  ansible.builtin.template:
+    src: site.env.j2
+    dest: "/etc/wp-blueprint/{{ site.name }}.env"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: "Install the PHP-FPM pool sized by the plan ({{ site.name }})"
+  ansible.builtin.template:
+    src: pool.conf.j2
+    dest: "/etc/php/{{ php_version }}/fpm/pool.d/{{ site.name }}.conf"
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false  # carries the DB and Redis passwords
+  notify:
+    - Check php-fpm config
+    - Reload php-fpm
+
+- name: "Create the fastcgi cache directory ({{ site.name }})"
+  ansible.builtin.file:
+    path: "/var/cache/nginx/wpb/{{ site.name }}"
+    state: directory
+    owner: www-data
+    group: root
+    mode: "0700"
+  when: site.cache | bool
+
+- name: "Find an issued Let's Encrypt certificate ({{ site.name }})"
+  ansible.builtin.stat:
+    path: "{{ sites_le_cert }}"
+  register: sites_le
+  when: site.tls | bool
+
+- name: "Pick the certificate for the server block ({{ site.name }})"
+  ansible.builtin.set_fact:
+    sites_cert_source: "{{ 'letsencrypt' if (site.tls | bool and sites_le.stat.exists) else 'snakeoil' }}"
+
+- name: "Install the nginx server block ({{ site.name }})"
+  ansible.builtin.template:
+    src: nginx-site.conf.j2
+    dest: "/etc/nginx/sites-available/{{ site.name }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Check nginx config
+    - Reload nginx
+
+- name: "Enable the nginx server block ({{ site.name }})"
+  ansible.builtin.file:
+    src: "/etc/nginx/sites-available/{{ site.name }}.conf"
+    dest: "/etc/nginx/sites-enabled/{{ site.name }}.conf"
+    state: link
+  notify:
+    - Check nginx config
+    - Reload nginx
+
+- name: "Write the certbot command for this site ({{ site.name }})"
+  ansible.builtin.template:
+    src: certbot.sh.j2
+    dest: "/etc/wp-blueprint/certbot/{{ site.name }}.sh"
+    owner: root
+    group: root
+    mode: "0700"
+  when: site.tls | bool
+
+# Issue once: the ACME location must be live on port 80 first, then the server block switches to the new cert.
+- name: "Issue the certificate ({{ site.name }})"
+  when:
+    - site.tls | bool
+    - wpb_tls_issue | bool
+    - sites_cert_source == 'snakeoil'
+  block:
+    - name: "Reload nginx so the ACME webroot is served ({{ site.name }})"
+      ansible.builtin.meta: flush_handlers
+
+    - name: "Run certbot ({{ site.name }})"
+      ansible.builtin.command: "/etc/wp-blueprint/certbot/{{ site.name }}.sh"
+      args:
+        creates: "{{ sites_le_cert }}"
+
+    - name: "Switch the server block to the issued certificate ({{ site.name }})"
+      ansible.builtin.set_fact:
+        sites_cert_source: letsencrypt
+
+    - name: "Re-render the nginx server block with the issued certificate ({{ site.name }})"
+      ansible.builtin.template:
+        src: nginx-site.conf.j2
+        dest: "/etc/nginx/sites-available/{{ site.name }}.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Check nginx config
+        - Reload nginx

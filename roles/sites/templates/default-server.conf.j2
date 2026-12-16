@@ -1,0 +1,11 @@
+# Managed by wordpress-vps-blueprint
+server {
+    listen {{ wpb_http_port }} default_server;
+{% if plan_sites | selectattr('tls') | list %}
+    listen {{ wpb_https_port }} ssl http2 default_server;
+    ssl_reject_handshake on;
+{% endif %}
+    server_name _;
+    access_log off;
+    return 444;
+}

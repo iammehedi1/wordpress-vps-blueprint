@@ -1,0 +1,8 @@
+#!/bin/sh
+# Managed by wordpress-vps-blueprint. Issues {{ site.server_name }} through the shared ACME webroot.
+# {{ 'Staging CA: the certificate is not browser-trusted. Set wpb_letsencrypt_staging=false for production.' if wpb_letsencrypt_staging | bool else 'Production CA.' }}
+set -eu
+exec certbot certonly --webroot -w {{ wpb_acme_webroot }} -d {{ site.server_name }} \
+  --non-interactive --agree-tos {{ ('-m ' ~ wpb_letsencrypt_email) if wpb_letsencrypt_email else '--register-unsafely-without-email' }} \
+  {{ '--staging ' if wpb_letsencrypt_staging | bool else '' }}--keep-until-expiring \
+  --deploy-hook "systemctl reload nginx"
