@@ -8,7 +8,7 @@ Several isolated sites per host, pools sized from RAM, hardening, WooCommerce-sa
 
 | Commit | What changed | CI run | Result |
 |---|---|---|---|
-| `19f183b4f468` | Last change to playbooks, roles, scripts, VM test and Molecule | [49844993505](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/49844993505) | RUN_RESULT |
+| `19f183b4f468` | Last change to playbooks, roles, scripts, VM test and Molecule | [49844993505](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/49844993505) | success: static, Molecule (idempotence changed=0, 22 testinfra), VM test (all checks pass) |
 | `MAIN_SHA` | Walkthrough fixes (`site/`, `tools/build_site.py`), README, these notes | [MAIN_RUN](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/MAIN_RUN) | MAIN_RESULT; Pages is built from this run's artifacts |
 
 ### Where the tests ran
