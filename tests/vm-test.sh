@@ -82,14 +82,17 @@ recap() {
   fi
 }
 
+# slurp <jsonl>: a JSON array of the file's lines, [] when the file is missing or empty.
+slurp() { if [[ -s $1 ]]; then jq -s . "$1"; else echo '[]'; fi; }
+
 finish() {
   jq -s --arg result "$1" --arg where "${WPB_WHERE:-local disposable machine}" \
     --arg os "$(lsb_release -ds 2>/dev/null || true)" --arg kernel "$(uname -r)" \
     --arg image "${ImageOS:-n/a} ${ImageVersion:-}" --arg sha "${GITHUB_SHA:-local}" \
     --arg run "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
-    --argjson versions "$(cat "$EVID/versions.json" 2>/dev/null || echo '{}')" \
-    --argjson recaps "$(jq -s . "$EVID/recaps.jsonl" 2>/dev/null || echo '[]')" \
-    --argjson cache "$(jq -s . "$EVID/cache-matrix.jsonl" 2>/dev/null || echo '[]')" \
+    --argjson versions "$(if [[ -s $EVID/versions.json ]]; then cat "$EVID/versions.json"; else echo '{}'; fi)" \
+    --argjson recaps "$(slurp "$EVID/recaps.jsonl")" \
+    --argjson cache "$(slurp "$EVID/cache-matrix.jsonl")" \
     '{result: $result, generated_utc: (now | todate), where: $where, os: $os, kernel: $kernel, runner_image: $image, commit: $sha, run_url: $run,
       versions: $versions, recaps: $recaps, cache_matrix: $cache,
       passed: (map(select(.result == "pass")) | length), checks: .}' "$CHECKS" > "$EVID/results.json"
@@ -280,7 +283,8 @@ probe shop "GET /?add-to-cart=12" BYPASS "query;" "/?add-to-cart=12"
 probe shop "GET /?wc-ajax=get_refreshed_fragments" BYPASS "query;" "/?wc-ajax=get_refreshed_fragments"
 probe shop "GET /wp-json/wc/store/v1/cart" BYPASS "rest;" /wp-json/wc/store/v1/cart
 probe shop "GET /wc-api/v3/" BYPASS "woo-api;" /wc-api/v3/
-probe shop "POST /sample-page/" BYPASS "method;" /sample-page/ -X POST -d x=1
+# POST never consults the cache (fastcgi_cache_methods is GET HEAD), so the status is empty; the map still names why.
+probe shop "POST /sample-page/" "" "method;" /sample-page/ -X POST -d x=1
 probe shop "GET /sample-page/ cookie woocommerce_items_in_cart=1" BYPASS "cookie:woo-cart;" /sample-page/ -b woocommerce_items_in_cart=1
 probe shop "GET /sample-page/ cookie wp_woocommerce_session_<hash>" BYPASS "cookie:woo-session;" /sample-page/ -b wp_woocommerce_session_0a1b=1
 probe shop "GET /sample-page/ cookie wordpress_logged_in_<hash>" BYPASS "cookie:logged-in;" /sample-page/ -b wordpress_logged_in_0a1b=x
