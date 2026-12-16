@@ -9,7 +9,7 @@ Several isolated sites per host, pools sized from RAM, hardening, WooCommerce-sa
 | Commit | What changed | CI run | Result |
 |---|---|---|---|
 | `19f183b4f468` | Last change to playbooks, roles, scripts, VM test and Molecule | [49844993505](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/49844993505) | success: static, Molecule (idempotence changed=0, 22 testinfra), VM test (all checks pass) |
-| `MAIN_SHA` | Walkthrough fixes (`site/`, `tools/build_site.py`), README, these notes | [MAIN_RUN](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/MAIN_RUN) | MAIN_RESULT; Pages is built from this run's artifacts |
+| `d145722ec578` | Walkthrough fixes (`site/`, `tools/build_site.py`), README, these notes | [49847367051](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/49847367051) | success, all three jobs; Pages is built from this run's artifacts |
 
 ### Where the tests ran
 
@@ -36,7 +36,7 @@ tests/check-rendered.sh                      # rendered configs match docs/rende
 
 ### Pages verification
 
-Built by `pages.yml` from the CI run on `main`, artifact `github-pages-${{ github.run_attempt }}`. PAGES_CHECK
+Built by `pages.yml` from the CI run on `main`, artifact `github-pages-${{ github.run_attempt }}`. Pages run 49849664659 (build, deploy) succeeded. At the live URL: HTTP 200, names commit d145722ec578 and run 49847367051; 1440x900 and 390x844 have no horizontal scroll and no console errors; calculator matches the CI plan; keyboard order starts at the skip link with visible outlines. `impeccable detect`: one advisory, white on `#257de0` in a bar segment is 4.1:1.
 
 ### Known gaps (next)
 
@@ -46,6 +46,7 @@ Built by `pages.yml` from the CI run on `main`, artifact `github-pages-${{ githu
 - Site removal (user, pool, database, Redis user).
 - Option for one Redis instance per site.
 - A test over SSH against a fresh VPS.
+- Darken the blue capacity-bar segment so its label reaches 4.5:1.
 
 ## v0.1.0 (2026-12-09)
 
