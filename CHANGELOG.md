@@ -2,7 +2,7 @@
 
 All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-17
 
 ### Fixed
 - `wpb_normalize_sites` regex checks accepted a trailing newline, and DNS validation accepted labels ending in `-`. Patterns now require a full match and a valid final label.
