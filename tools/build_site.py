@@ -57,6 +57,8 @@ def sanitize(text):
     text = re.sub(r"/home/runner/work/[^/\s]+/[^/\s]+", "<repo>", text)
     text = re.sub(r"/home/runner/\.ansible", "~/.ansible", text)
     text = re.sub(r"/home/runner", "~", text)
+    text = re.sub(r'hostname="[^"]*"', 'hostname="runner"', text)
+    text = re.sub(r"\brunnervm\w+", "<runner>", text)
     text = re.sub(r"/opt/hostedtoolcache/Python/[^/\s]+/x64", "<python>", text)
     return text
 

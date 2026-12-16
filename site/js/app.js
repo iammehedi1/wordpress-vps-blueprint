@@ -164,7 +164,13 @@ function renderPools(plan) {
   poolsEl.replaceChildren(wrap, extra);
 }
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Key order differs between Python's json and JS objects, so compare structurally.
+const same = (a, b) => {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => same(a[k], b[k]));
+};
 
 function update() {
   const mem = Number(form.mem.value);

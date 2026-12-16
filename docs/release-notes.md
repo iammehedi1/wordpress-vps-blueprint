@@ -1,5 +1,52 @@
 # Release notes
 
+## v0.2.0 (2026-12-16)
+
+Several isolated sites per host, pools sized from RAM, hardening, WooCommerce-safe cache, per-site Redis ACL users, Molecule, and a restore drill that attacks the restore script.
+
+### Tested commits
+
+| Commit | What changed | CI run | Result |
+|---|---|---|---|
+| `19f183b4f468` | Last change to playbooks, roles, scripts, VM test and Molecule | [49844993505](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/49844993505) | RUN_RESULT |
+| `MAIN_SHA` | Walkthrough fixes (`site/`, `tools/build_site.py`), README, these notes | [MAIN_RUN](https://github.com/iammehedi1/wordpress-vps-blueprint/actions/runs/MAIN_RUN) | MAIN_RESULT; Pages is built from this run's artifacts |
+
+### Where the tests ran
+
+- **CI `vm-test`:** GitHub-hosted `ubuntu-24.04` runner VM, `connection: local`, four sites on loopback ports 10680/10643. nginx 1.24.0, PHP 8.3.6, MariaDB 10.11.14, Redis 7.0.15, phpredis 5.3.7, fail2ban 1.0.2, OpenSSH 9.6p1. Run 1 changed=107, run 2 changed=0.
+- **CI `molecule`:** docker driver, Ubuntu 24.04 container, three sites, UFW off (no netfilter in the container). Converge, idempotence (changed=0), 22 testinfra tests.
+- **CI `static`:** the local checks below on Python 3.12 and Node 24.
+- Not run over SSH against a real VPS.
+
+### Checks run locally (macOS controller, no target)
+
+ansible-core 2.22.1; tools from `.venv` (`requirements-dev.txt`).
+
+```sh
+.venv/bin/yamllint .                         # pass
+.venv/bin/ansible-lint                       # pass, production profile
+actionlint                                   # pass
+ansible-playbook --syntax-check              # pass, 2 inventories x 4 playbooks
+shellcheck (0.12) roles/backup/files/* tests/*.sh   # pass
+php -l roles/sites/files/*.php               # pass
+.venv/bin/pytest -q tests                    # 1052 passed
+node --test tests/capacity/parity.test.mjs  # 9 passed (Python/JS plan parity)
+tests/check-rendered.sh                      # rendered configs match docs/rendered/
+```
+
+### Pages verification
+
+Built by `pages.yml` from the CI run on `main`, artifact `github-pages-${{ github.run_attempt }}`. PAGES_CHECK
+
+### Known gaps (next)
+
+- fail2ban bans in CI, but the UFW rule from the `ufw` ban action did not appear within 20 s. Recorded, not asserted.
+- Move the MariaDB tasks to a maintained collection role.
+- Install WordPress core (WP-CLI) instead of the health-check page.
+- Site removal (user, pool, database, Redis user).
+- Option for one Redis instance per site.
+- A test over SSH against a fresh VPS.
+
 ## v0.1.0 (2026-12-09)
 
 First public release: one site, one restore.
