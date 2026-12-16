@@ -89,7 +89,7 @@ finish() {
     --argjson versions "$(cat "$EVID/versions.json" 2>/dev/null || echo '{}')" \
     --argjson recaps "$(jq -s . "$EVID/recaps.jsonl" 2>/dev/null || echo '[]')" \
     --argjson cache "$(jq -s . "$EVID/cache-matrix.jsonl" 2>/dev/null || echo '[]')" \
-    '{result: $result, where: $where, os: $os, kernel: $kernel, runner_image: $image, commit: $sha, run_url: $run,
+    '{result: $result, generated_utc: (now | todate), where: $where, os: $os, kernel: $kernel, runner_image: $image, commit: $sha, run_url: $run,
       versions: $versions, recaps: $recaps, cache_matrix: $cache,
       passed: (map(select(.result == "pass")) | length), checks: .}' "$CHECKS" > "$EVID/results.json"
 }
@@ -246,7 +246,7 @@ sudo grep -q -- '--staging' /etc/wp-blueprint/certbot/blog.sh || fail "certbot c
 [[ ! -e /etc/letsencrypt/live/blog.example.test ]] || fail "certbot ran in CI"
 sudo sed -n '/^exec/,$p' /etc/wp-blueprint/certbot/blog.sh > "$EVID/certbot-blog.txt"
 ok "certbot command written with --staging and not run (wpb_tls_issue=false)"
-if req shop / -D - -o /dev/null | grep -qi '^strict-transport-security'; then fail "HSTS sent with a snakeoil cert"; fi
+if grep -qi '^strict-transport-security' <<<"$(req shop / -D - -o /dev/null)"; then fail "HSTS sent with a snakeoil cert"; fi
 ok "no HSTS header while the certificate is not a production one"
 
 sec "fastcgi cache: WooCommerce-safe bypass rules"
@@ -371,7 +371,7 @@ code=$(req blogrestore /health.php -o "$EVID/restore-before.json" -w '%{http_cod
 log "      before: HTTP $code $(jq -c '{status, db: .db, fixture: .fixture.status}' "$EVID/restore-before.json")"
 ok "empty target reports degraded (HTTP 503) before restore"
 tampered=backups/ci/blog/$(basename "$set_dir")-tampered
-cp -r "$set_dir" "$tampered"
+cp -R "$set_dir" "$tampered"
 echo "tampered" >> "$tampered/manifest.txt"
 if play playbooks/restore.yml -e restore_site=blogrestore -e "restore_from_local=$PWD/$tampered" -e restore_confirm=blogrestore \
   > "$EVID/restore-tampered.log" 2>&1; then
@@ -380,6 +380,37 @@ fi
 grep -q 'checksum verification failed; nothing restored' "$EVID/restore-tampered.log" || fail "tampered restore failed for an unexpected reason"
 [[ $(req blogrestore /health.php -o /dev/null -w '%{http_code}') == 503 ]] || fail "target changed after refused restore"
 ok "tampered set refused (checksum verification failed; nothing restored), target unchanged"
+# Hostile archives with valid checksums: the archive checks, not the checksums, must stop them.
+# evil <name> <expected refusal> <member spec>; spec "f:path" = file, "l:path>target" = symlink.
+evil() {
+  local name=$1 want=$2 d=backups/ci/blog/evil-$1
+  shift 2
+  rm -rf "$d" && mkdir -p "$d"
+  cp "$set_dir/db.sql.gz" "$set_dir/manifest.txt" "$d/"
+  python3 - "$d/uploads.tar.gz" "$@" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    for spec in sys.argv[2:]:
+        kind, rest = spec.split(":", 1)
+        if kind == "f":
+            info = tarfile.TarInfo(rest); info.size = 2
+            t.addfile(info, io.BytesIO(b"x\n"))
+        else:
+            name, target = rest.split(">")
+            info = tarfile.TarInfo(name); info.type = tarfile.SYMTYPE; info.linkname = target
+            t.addfile(info)
+PY
+  (cd "$d" && sha256sum db.sql.gz uploads.tar.gz manifest.txt > SHA256SUMS)
+  if play playbooks/restore.yml -e restore_site=blogrestore -e "restore_from_local=$PWD/$d" -e restore_confirm=blogrestore \
+    > "$EVID/restore-evil-$name.log" 2>&1; then fail "hostile archive ($name) was restored"; fi
+  grep -q "$want" "$EVID/restore-evil-$name.log" || fail "hostile archive ($name) refused for the wrong reason"
+  log "      $name: refused ($want)"
+}
+evil outside "members outside uploads/" f:uploads/a.txt f:etc/cron.d/x
+evil dotdot ".. path components" f:uploads/a.txt f:uploads/../../../../etc/cron.d/x
+evil symlink "links or special files" f:uploads/a.txt "l:uploads/passwd>/etc/passwd"
+[[ $(req blogrestore /health.php -o /dev/null -w '%{http_code}') == 503 ]] || fail "target changed after a refused hostile archive"
+ok "hostile archives with valid checksums are refused: file outside uploads/, ../ path, symlink"
 if play playbooks/restore.yml -e restore_site=blogrestore -e "restore_from_local=$PWD/$set_dir" -e restore_confirm=blog \
   > "$EVID/restore-wrong-confirm.log" 2>&1; then
   fail "restore ran with a mismatched confirmation"

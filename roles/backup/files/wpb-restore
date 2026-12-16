@@ -29,9 +29,12 @@ gzip -t "$src/db.sql.gz" || die "db.sql.gz is not valid gzip"
 
 # Only regular files and directories under uploads/, no absolute paths, no "..".
 members=$(tar -tzf "$src/uploads.tar.gz") || die "cannot read uploads.tar.gz"
-if grep -Ev '^uploads(/|$)' <<<"$members" | grep -q .; then die "archive has members outside uploads/"; fi
+# No "grep -q" at the end of a pipe: under pipefail an early exit can SIGPIPE the writer and turn a match into a pass.
+outside=$(grep -Ev '^uploads(/|$)' <<<"$members" || true)
+[[ -z $outside ]] || die "archive has members outside uploads/"
 if grep -Eq '(^|/)\.\.(/|$)' <<<"$members"; then die "archive has .. path components"; fi
-if tar -tvzf "$src/uploads.tar.gz" | cut -c1 | grep -qv '[-d]'; then die "archive has links or special files"; fi
+types=$(tar -tvzf "$src/uploads.tar.gz" | cut -c1 | sort -u) || die "cannot list uploads.tar.gz"
+if grep -qv '[-d]' <<<"$types"; then die "archive has links or special files"; fi
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 safety=$WPB_BACKUP_ROOT/$site/pre-restore-$stamp
