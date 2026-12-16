@@ -1,0 +1,78 @@
+---
+# Clean Ubuntu 24.04 container with systemd (docker driver). Converges playbooks/site.yml itself,
+# checks idempotence, then verifies with testinfra. UFW is off: a container shares the runner's
+# netfilter, so the firewall role is covered by tests/vm-test.sh on the runner VM instead.
+dependency:
+  name: galaxy
+  options:
+    requirements-file: ${MOLECULE_PROJECT_DIRECTORY}/collections/requirements.yml
+driver:
+  name: docker
+platforms:
+  - name: wpb-molecule
+    image: geerlingguy/docker-ubuntu2404-ansible:latest
+    pre_build_image: true
+    privileged: true
+    cgroupns_mode: host
+    command: ""
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    tmpfs:
+      - /run
+      - /tmp
+    groups:
+      - wordpress
+provisioner:
+  name: ansible
+  playbooks:
+    converge: ../../playbooks/site.yml
+  env:
+    ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/roles
+    ANSIBLE_FILTER_PLUGINS: ${MOLECULE_PROJECT_DIRECTORY}/roles/plan/filter_plugins
+  inventory:
+    group_vars:
+      wordpress:
+        wpb_secret_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/secrets"
+        wpb_pw: "chars=ascii_letters,digits length=32"
+        wpb_memory_mb: 3072
+        wpb_firewall_enabled: false
+        wpb_tls_issue: false
+        wpb_letsencrypt_email: ops@example.test
+        wpb_redis_admin_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/redis-admin ' ~ wpb_pw) }}"
+        wp_sites:
+          - name: alpha
+            server_name: alpha.example.test
+            seed: true
+            tls: true
+            db_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/alpha-db ' ~ wpb_pw) }}"
+            redis_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/alpha-redis ' ~ wpb_pw) }}"
+          - name: beta
+            server_name: beta.example.test
+            seed: true
+            weight: 2
+            worker_mb: 96
+            pm: dynamic
+            db_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/beta-db ' ~ wpb_pw) }}"
+            redis_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/beta-redis ' ~ wpb_pw) }}"
+          - name: gamma
+            server_name: gamma.example.test
+            seed: true
+            pm: static
+            cache: false
+            db_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/gamma-db ' ~ wpb_pw) }}"
+            redis_password: "{{ lookup('ansible.builtin.password', wpb_secret_dir ~ '/gamma-redis ' ~ wpb_pw) }}"
+verifier:
+  name: testinfra
+  options:
+    junitxml: ${MOLECULE_PROJECT_DIRECTORY}/.tmp/molecule/junit.xml
+    v: true
+scenario:
+  test_sequence:
+    - dependency
+    - destroy
+    - syntax
+    - create
+    - converge
+    - idempotence
+    - verify
+    - destroy
